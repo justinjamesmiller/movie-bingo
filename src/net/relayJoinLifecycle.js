@@ -134,7 +134,69 @@ export class RelayJoinLifecycle {
         },
       };
       client._send({ t: 'join', from: client.myId, name: trimmedName });
+      this.watchPreGameJoin(normalized, client.myId).catch(() => {});
     });
+  }
+
+  async watchPreGameJoin(code, playerId) {
+    const client = this.client;
+    const expiresAt = Date.now() + this.options.joinTimeoutMs;
+    const pollIntervalMs = this.options.joinStatusPollIntervalMs ?? 1000;
+
+    while (!client._destroyed && client._pendingJoin && Date.now() < expiresAt) {
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+      const pendingJoin = client._pendingJoin;
+      if (client._destroyed || !pendingJoin) return;
+
+      try {
+        const result = await client._relayRequest('join-status', { code, playerId });
+        if (result.status === 'revoked') {
+          if (pendingJoin.awaitingApproval) {
+            client._pendingJoin = null;
+            client.onEvent({ type: 'joinDenied', reason: 'The host declined your request to join.' });
+            client.destroy();
+          } else {
+            pendingJoin.reject(new Error('The game did not complete your join. Please try again.'));
+          }
+          return;
+        }
+        if (
+          result.status !== 'active' ||
+          !this.options.isValidReplicatedState(result.state) ||
+          !Object.hasOwn(result.state.players, playerId)
+        ) {
+          continue;
+        }
+
+        client.state = result.state;
+        if (pendingJoin.awaitingApproval) {
+          client._saveSession(code, pendingJoin.name);
+          client._pendingJoin = null;
+          client._emitState();
+          client.onEvent({ type: 'joinApproved' });
+        } else {
+          pendingJoin.resolve();
+          client._emitState();
+        }
+        return;
+      } catch {
+        // The channel handshake remains primary; keep polling until its timeout.
+      }
+    }
+
+    const pendingJoin = client._pendingJoin;
+    if (!client._destroyed && pendingJoin) {
+      if (pendingJoin.awaitingApproval) {
+        client.onEvent({ type: 'joinDenied', reason: 'The host did not respond in time.' });
+        client.destroy();
+      } else {
+        pendingJoin.reject(
+          new Error(
+            'No response from a host with that code. Double-check the code and that the host is still connected.',
+          ),
+        );
+      }
+    }
   }
 
   async watchJoinApproval(code, playerId, name) {
@@ -258,18 +320,23 @@ export class RelayJoinLifecycle {
     if (!saved) return Promise.reject(new Error('No previous session found to reconnect to.'));
     await client._ensureAuthenticated();
     let membership;
-    try {
-      membership = await client._relayRequest(
-        'join',
-        { code: saved.code, requestedPlayerId: saved.myId },
-        { timeout: recoveryRequestTimeoutMs },
-      );
-    } catch (error) {
-      if (error.status === 404 || error.status === 410) {
-        clearSavedSession();
-        throw new Error(error.status === 410 ? 'That game has ended.' : 'No game was found with that code.');
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        membership = await client._relayRequest(
+          'join',
+          { code: saved.code, requestedPlayerId: saved.myId },
+          { timeout: recoveryRequestTimeoutMs },
+        );
+        break;
+      } catch (error) {
+        if (error.status === 404 || error.status === 410) {
+          clearSavedSession();
+          throw new Error(error.status === 410 ? 'That game has ended.' : 'No game was found with that code.');
+        }
+        if (!error.retryable || attempt >= 1) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await client._ensureAuthenticated();
       }
-      throw error;
     }
     if (membership.playerId !== saved.myId) throw new Error('This browser is not authorized to reclaim that seat.');
     client.myId = saved.myId;
@@ -282,7 +349,7 @@ export class RelayJoinLifecycle {
         (player) => player.id === client.myId || !player.connected,
       );
       me.connected = true;
-      await client._connectChannel(saved.code);
+      await this.connectChannelForRejoin(saved.code);
       client._saveSession(saved.code, me.name);
       client._emitState();
       client._announceSelf();
@@ -290,8 +357,7 @@ export class RelayJoinLifecycle {
       return;
     }
     return new Promise((resolve, reject) => {
-      client
-        ._connectChannel(saved.code)
+      this.connectChannelForRejoin(saved.code)
         .then(() => {
           const timeout = setTimeout(() => {
             client._pendingJoin = null;
@@ -315,5 +381,23 @@ export class RelayJoinLifecycle {
         })
         .catch(reject);
     });
+  }
+
+  async connectChannelForRejoin(code) {
+    const client = this.client;
+    try {
+      await client._connectChannel(code);
+    } catch (firstError) {
+      if (/missingpartition|messages partition/i.test(firstError?.message || '')) throw firstError;
+      clearTimeout(client._reconnectTimer);
+      client._reconnectTimer = null;
+      if (client.channel) client.supabase.removeChannel(client.channel);
+      client.channel = null;
+      if (client._destroyed) throw firstError;
+
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await client._ensureAuthenticated();
+      await client._connectChannel(code);
+    }
   }
 }

@@ -331,6 +331,7 @@ export class GameClient {
     );
     this.joinLifecycle = new RelayJoinLifecycle(this, {
       joinTimeoutMs: JOIN_TIMEOUT_MS,
+      joinStatusPollIntervalMs: 1000,
       recoveryRequestTimeoutMs: RECOVERY_REQUEST_TIMEOUT_MS,
       isValidReplicatedState,
       sanitizeGenreSelection,

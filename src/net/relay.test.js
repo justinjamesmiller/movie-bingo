@@ -504,6 +504,27 @@ describe('GameClient', () => {
     }
   });
 
+  it('finishes a pre-game join from the committed server state if the welcome broadcast is missed', async () => {
+    const host = makeTrackedClient();
+    const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+    const guest = makeTrackedClient();
+    guest.client.joinLifecycle.options.joinStatusPollIntervalMs = 1;
+    const onMessage = guest.client._onMessage.bind(guest.client);
+    vi.spyOn(guest.client, '_onMessage').mockImplementation((message) => {
+      if (message.t === 'welcome' || message.t === 'state') return;
+      onMessage(message);
+    });
+
+    try {
+      await expect(guest.client.joinGame(code, 'Guest')).resolves.toEqual({ needsChoice: false });
+      expect(guest.state.players[guest.myId].name).toBe('Guest');
+      expect(guest.client._pendingJoin).toBeNull();
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
   it.each([
     [false, 'host'],
     [false, 'guest'],
@@ -3251,22 +3272,43 @@ describe('GameClient session recovery', () => {
     expect(returning.client.isHost()).toBe(false);
   });
 
-  it('preserves the saved seat after a temporary relay failure and allows retry', async () => {
+  it('retries a transient relay failure while preserving the saved seat', async () => {
     const host = makeTrackedClient();
     await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
     host.client.destroy();
     const saved = GameClient.getSavedSession();
     const returning = makeTrackedClient();
     returning.setAuthUserId(host.authUserId);
-    vi.spyOn(returning.client.supabase.functions, 'invoke').mockResolvedValueOnce({
+    const invoke = vi.spyOn(returning.client.supabase.functions, 'invoke').mockResolvedValueOnce({
       data: null,
       error: new Error('Network unavailable.'),
     });
 
-    await expect(returning.client.rejoinGame()).rejects.toThrow(/network unavailable/i);
-    expect(GameClient.getSavedSession()).toEqual(saved);
     await expect(returning.client.rejoinGame()).resolves.toBeUndefined();
+    expect(invoke.mock.calls.filter(([, options]) => options.body.operation === 'join')).toHaveLength(2);
+    expect(GameClient.getSavedSession()).toEqual(saved);
     expect(returning.myId).toBe(saved.myId);
+  });
+
+  it('retries a failed Realtime subscription once when reconnecting a saved player', async () => {
+    const host = makeTrackedClient();
+    await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
+    host.client.destroy();
+
+    const returning = makeTrackedClient();
+    returning.setAuthUserId(host.authUserId);
+    const connectChannel = returning.client._connectChannel.bind(returning.client);
+    const failure = new Error('Realtime subscription failed after returning from the background.');
+    const connect = vi
+      .spyOn(returning.client, '_connectChannel')
+      .mockRejectedValueOnce(failure)
+      .mockImplementation(connectChannel);
+
+    await expect(returning.client.rejoinGame()).resolves.toBeUndefined();
+
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(returning.client.isHost()).toBe(true);
+    returning.client.destroy();
   });
 
   it.each([404, 410])('clears saved recovery only when the server confirms terminal status %s', async (httpStatus) => {

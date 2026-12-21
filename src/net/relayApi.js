@@ -9,12 +9,15 @@ export class RelayApi {
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
     let user = data?.session?.user;
+    let session = data?.session;
     if (!user) {
       const result = await supabase.auth.signInAnonymously();
       if (result.error) throw result.error;
       user = result.data?.user;
+      session = result.data?.session;
     }
     if (!user?.id) throw new Error('Could not establish a secure game identity.');
+    if (session?.access_token) await supabase.realtime?.setAuth?.(session.access_token);
     return user.id;
   }
 

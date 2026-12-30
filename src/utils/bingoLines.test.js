@@ -38,6 +38,21 @@ describe('getCompletedLines', () => {
   });
 });
 
+describe('win patterns', () => {
+  it('counts only the enabled patterns, one bingo per completed pattern', () => {
+    const marked = [0, 4, 20, 24, 6, 8, 12, 16, 18];
+    expect(getCompletedLines(marked, ['corners', 'x'])).toHaveLength(2);
+    expect(getCompletedLines([0, 1, 2, 3, 4], ['corners', 'x', 'blackout'])).toEqual([]);
+    const all = Array.from({ length: 25 }, (_, i) => i);
+    expect(getCompletedLines(all, ['lines', 'blackout'])).toHaveLength(13);
+  });
+
+  it('falls back to lines for missing or unknown selections', () => {
+    expect(getCompletedLines([0, 1, 2, 3, 4], [])).toHaveLength(1);
+    expect(getCompletedLines([0, 1, 2, 3, 4], ['nope'])).toHaveLength(1);
+  });
+});
+
 describe('getCompletedLineCells', () => {
   it('returns an empty set when nothing is completed', () => {
     expect(getCompletedLineCells([])).toEqual(new Set());

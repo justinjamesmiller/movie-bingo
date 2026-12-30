@@ -1,3 +1,6 @@
+import { sanitizeWinPatterns } from '../utils/bingoLines.js';
+import { sanitizeTeams } from '../utils/teams.js';
+
 export class RelayMembershipLifecycle {
   constructor(
     client,
@@ -11,9 +14,11 @@ export class RelayMembershipLifecycle {
       randomCode,
       markAlreadyAcceptedTropes,
       formatPlayerName,
+      joinTeam,
     },
   ) {
     this.client = client;
+    this.joinTeam = joinTeam;
     this.isValidPlayerId = isValidPlayerId;
     this.pickTropePool = pickTropePool;
     this.buildPlayerBoard = buildPlayerBoard;
@@ -37,6 +42,7 @@ export class RelayMembershipLifecycle {
     genrePercents = {},
     subgenrePercents = {},
     movie = null,
+    rules,
   ) {
     const client = this.client;
     const tropePool = Array.from(
@@ -72,6 +78,7 @@ export class RelayMembershipLifecycle {
           name,
           seat: 0,
           connected: true,
+          ready: false,
           avatar: this.randomAvatar(),
           board,
           wagered: [],
@@ -104,6 +111,9 @@ export class RelayMembershipLifecycle {
       sessionLifetimeHours: this.defaultSessionLifetimeHours,
       sessionExpiresAt: Date.now() + this.defaultSessionLifetimeHours * 60 * 60 * 1000,
     };
+    client.state.winPatterns = sanitizeWinPatterns(rules?.winPatterns);
+    client.state.teams = sanitizeTeams(rules?.teams);
+    if (client.state.teams) client.state.players[client.myId].team = 0;
   }
 
   handleJoin(newId, name, forceNew) {
@@ -157,12 +167,14 @@ export class RelayMembershipLifecycle {
       name: safeName,
       seat,
       connected: true,
+      ready: false,
       avatar: this.randomAvatar(Object.values(client.state.players).map((player) => player.avatar)),
       board,
       wagered: [],
       marked,
     };
     client.state.seatOrder.push(newId);
+    this.joinTeam(client.state, newId);
 
     client._send({ t: 'welcome', to: newId, state: client.state });
     client._emitState();
@@ -229,12 +241,14 @@ export class RelayMembershipLifecycle {
         name: request.name,
         seat,
         connected: true,
+        ready: false,
         avatar: request.avatar || this.randomAvatar(Object.values(state.players).map((player) => player.avatar)),
         board,
         wagered: [],
         marked,
       };
       state.seatOrder.push(request.id);
+      this.joinTeam(state, request.id);
       state.pendingJoinRequest = null;
       client._logActivity(`🙋 ${this.formatPlayerName(state.players[request.id])} joined mid-game.`);
       client._send({ t: 'welcome', to: request.id, state });

@@ -12,6 +12,7 @@ describe('HelpModal', () => {
     expect(screen.getByText(/Add Host/i)).toBeInTheDocument();
     expect(screen.getByText(/During play, open/)).toBeInTheDocument();
     expect(screen.getByText(/free center space, optional custom genre\/sub-genre ratios/i)).toBeInTheDocument();
+    expect(screen.getByText(/Holiday sub-genres for Christmas, Halloween/i)).toBeInTheDocument();
     expect(screen.getByText(/recovery password of 2 to 128 characters/i)).toBeInTheDocument();
     expect(screen.getByText(/wait up to about a minute and try again/i)).toBeInTheDocument();
     expect(screen.getByText(/only the matching authenticated identity can reclaim a seat/i)).toBeInTheDocument();
@@ -59,6 +60,52 @@ describe('HelpModal', () => {
     );
     expect(screen.getByText(/group to re-deal your 5x5 board/)).toHaveTextContent(
       /keeping the free center if enabled.*Some tropes may appear again/,
+    );
+  });
+
+  it('explains configured win patterns and shared versus personal team boards and wagers', () => {
+    render(<HelpModal onClose={vi.fn()} />);
+    expect(screen.getByText(/Everyone plays on a 5x5 board/)).toHaveTextContent(
+      /group approval.*four corners, X \(both diagonals\), or blackout.*Each completed pattern counts/,
+    );
+    expect(screen.getByText(/Choose 2 to 5 teams/)).toHaveTextContent(
+      /same board and wager picks.*team bingo counted once.*personal boards and wagers.*Everyone still votes individually/,
+    );
+  });
+
+  it('explains conditional host verification, receipt reuse, and CAPTCHA-free existing-game recovery', () => {
+    render(<HelpModal onClose={vi.fn()} />);
+    const instructions = screen.getByText(/When enabled, human verification is required/);
+    expect(instructions).toHaveTextContent(/creating a game or requesting an email sign-in link/);
+    expect(instructions).toHaveTextContent(/up to 12 hours.*does not restart that expiry/);
+    expect(instructions).toHaveTextContent(/same browser and profile.*Signing out.*new challenge/);
+    expect(instructions).toHaveTextContent(
+      /Joining, reconnecting, and recovering an existing game do not require this challenge/,
+    );
+    expect(instructions).toHaveTextContent(/Retry.*Cancel returns to setup without creating a game or sending a link/);
+  });
+
+  it('explains report privacy and draft lifetime without promising offline play or a guaranteed wake lock', () => {
+    render(<HelpModal onClose={vi.fn()} />);
+    expect(screen.getByText(/Use the bug button beside sound and help/)).toHaveTextContent(
+      /before joining or reconnecting.*Details included.*Discord, not to other players.*Closing the window discards the draft/,
+    );
+    expect(screen.getByText(/Cached pages do not make the game playable offline/)).toHaveTextContent(
+      /hosting, joining, and live multiplayer still need a network connection/,
+    );
+    expect(screen.getByText(/Keep screen awake is on by default when supported/)).toHaveTextContent(
+      /browser may deny or release the lock.*game still works without a wake lock/,
+    );
+  });
+
+  it('explains the single difficulty control and preserves custom-sized reset guidance', () => {
+    render(<HelpModal onClose={vi.fn()} />);
+    expect(screen.getByText(/Game difficulty is the only pool-size selector/)).toHaveTextContent(
+      /both simple and advanced setup.*preserves an existing custom size, such as 35/,
+    );
+    expect(screen.queryByText(/still allows a manual pool size/)).toBeNull();
+    expect(screen.getByText(/Select a player’s name, then View Board/)).toHaveTextContent(
+      /arrows wrap through seat order, not alphabetical order/,
     );
   });
 

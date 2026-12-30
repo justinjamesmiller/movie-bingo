@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropes.js';
+import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropeSettings.js';
 import { getMovieDetails, isMovieLookupAvailable, searchMovies } from '../net/movieLookup.js';
-import { getSuggestedSubgenres } from '../net/wikidataLookup.js';
+import { useSubgenreSuggestions } from '../hooks/useSubgenreSuggestions.js';
 import ErrorModal from './ErrorModal.jsx';
 import ModalShell from './ModalShell.jsx';
 
@@ -12,6 +12,7 @@ export default function MovieIdentityModal({ currentMovie, onConfirm, onCancel, 
   const [error, setError] = useState('');
   const [manualTitle, setManualTitle] = useState('');
   const [failedPoster, setFailedPoster] = useState(null);
+  const suggestions = useSubgenreSuggestions();
   const identity = [
     currentMovie?.year,
     currentMovie?.type === 'series' ? 'TV Show' : currentMovie?.type === 'movie' ? 'Movie' : null,
@@ -20,6 +21,7 @@ export default function MovieIdentityModal({ currentMovie, onConfirm, onCancel, 
     .join(' · ');
 
   async function handleSearch() {
+    suggestions.stop();
     setBusy(true);
     setError('');
     try {
@@ -37,10 +39,13 @@ export default function MovieIdentityModal({ currentMovie, onConfirm, onCancel, 
     try {
       const details = await getMovieDetails(imdbID);
       const { plot, ...movieDetails } = details;
-      const subgenreSelections = (await getSuggestedSubgenres(imdbID, plot)).filter((selection) =>
-        movieDetails.genres.includes(selection.genre),
+      const found = await suggestions.lookup(imdbID, plot);
+      if (!found) return;
+      const subgenreSelections = found.filter(
+        (selection) => selection.genre === 'holiday' || movieDetails.genres.includes(selection.genre),
       );
-      onConfirm({ ...movieDetails, imdbID, subgenreSelections });
+      const genres = [...new Set([...movieDetails.genres, ...subgenreSelections.map((selection) => selection.genre)])];
+      onConfirm({ ...movieDetails, genres, imdbID, subgenreSelections });
     } catch (err) {
       setError(err.message || 'Could not load that title.');
     } finally {
@@ -54,7 +59,12 @@ export default function MovieIdentityModal({ currentMovie, onConfirm, onCancel, 
   }
 
   return (
-    <ModalShell onClose={onCancel}>
+    <ModalShell
+      onClose={() => {
+        suggestions.stop();
+        onCancel();
+      }}
+    >
       <div className="modal-content movie-identity-modal">
         <h3>{readOnly ? 'Movie or TV show' : 'Set movie or TV show'}</h3>
         {currentMovie?.title && (
@@ -163,13 +173,29 @@ export default function MovieIdentityModal({ currentMovie, onConfirm, onCancel, 
             />
           </>
         )}
+        {suggestions.message && (
+          <div role="status" aria-live="polite">
+            <p className="hint">{suggestions.message}</p>
+            {suggestions.retrying && (
+              <button type="button" className="btn" onClick={suggestions.cancel}>
+                Cancel retry
+              </button>
+            )}
+          </div>
+        )}
         <div className="claim-vote-buttons cancel-claim-btn">
           {!readOnly && (
             <button className="btn agree" disabled={busy || !manualTitle.trim()} onClick={handleManualConfirm}>
               Use manual title
             </button>
           )}
-          <button className="btn" onClick={onCancel}>
+          <button
+            className="btn"
+            onClick={() => {
+              suggestions.stop();
+              onCancel();
+            }}
+          >
             {readOnly ? 'Close' : 'Cancel'}
           </button>
         </div>

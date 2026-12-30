@@ -43,6 +43,14 @@ function renderMenu(overrides = {}) {
 }
 
 describe('GameMenu', () => {
+  it('lets any player recommend permanent tropes directly from the simple menu before or after play', () => {
+    const onRecommendTropes = vi.fn();
+    const props = renderMenu({ advancedGameplay: false, isHost: false, gameOver: true, onRecommendTropes });
+    fireEvent.click(screen.getByRole('button', { name: 'Recommend Permanent Tropes' }));
+    expect(onRecommendTropes).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
   it('keeps the light-mode override inside advanced personal tools', () => {
     const onToggleTheme = vi.fn();
     const props = renderMenu({ theme: 'dark', onToggleTheme });
@@ -94,6 +102,24 @@ describe('GameMenu', () => {
     expect(screen.queryByRole('button', { name: '🔄 Reset Game' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Use Simple Options' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('button', { name: '🎬 Set Movie / Show' })).toBeNull();
+  });
+
+  it('lets players submit custom tropes in the lobby', () => {
+    const props = renderMenu({ started: false, isHost: false });
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools' }));
+    fireEvent.click(screen.getByRole('button', { name: '📝 Submit Custom Trope' }));
+    expect(props.onSubmitCustomTrope).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('offers the activity feed and whole-board swap in the lobby', () => {
+    const props = renderMenu({ started: false, isHost: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Explore & Stats' }));
+    fireEvent.click(screen.getByRole('button', { name: '📜 Activity Feed' }));
+    expect(props.onShowActivityFeed).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools' }));
+    fireEvent.click(screen.getByRole('button', { name: '🔀 Swap My Whole Board' }));
+    expect(props.onRequestBoardSwap).toHaveBeenCalledOnce();
   });
 
   it('shows advanced game details when the genre summary is clicked', () => {
@@ -155,6 +181,7 @@ describe('GameMenu', () => {
     expect(screen.getByRole('button', { name: '🏁 View Recap' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '▶️ Resume Game' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '🏁 End Game' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools' }));
     expect(screen.queryByRole('button', { name: '📝 Submit Custom Trope' })).toBeNull();
   });
 

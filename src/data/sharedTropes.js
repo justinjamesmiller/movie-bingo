@@ -6,6 +6,22 @@ function sharedTrope(text, what, example, memberships, optional = false) {
 
 export const SHARED_TROPES = [
   sharedTrope(
+    'Shoes on the bed or couch',
+    'Someone puts or rests shoes or boots on a bed or couch, either while wearing them or after taking them off. Bare feet, socks, or shoes beside the furniture do not count.',
+    'A character flops onto the couch with their sneakers still on and their feet resting on the cushions.',
+    [
+      ['horror', ['general']],
+      ['comedy', ['general']],
+      ['action', ['general']],
+      ['thriller', ['general']],
+      ['romance', ['general']],
+      ['drama', ['general']],
+      ['family', ['general']],
+      ['holiday', ['general']],
+      ['tv', ['general', 'lifestyle']],
+    ],
+  ),
+  sharedTrope(
     'Product placement',
     'A recognizable real-world brand is prominently shown or explicitly named. Incidental background logos do not count. Players need not establish whether the appearance was paid or sponsored.',
     'A close-up makes a soda-can label clearly readable while a character drinks.',

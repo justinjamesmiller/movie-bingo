@@ -26,6 +26,7 @@ export async function executeGameplay({
   initialRoom,
   requestId,
   viewBatch,
+  defer,
   report = reportSecurityEvent,
   timings = createPhaseTimings(report),
 }) {
@@ -41,23 +42,24 @@ export async function executeGameplay({
         (byte) => byte.toString(16).padStart(2, '0'),
       ).join('')
     : undefined;
-  const { error: presenceError } = await service
+  const presenceUpdate = service
     .from('bingo_room_members')
     .update({ last_seen_at: new Date().toISOString() })
     .eq('room_code', code)
     .eq('player_id', playerId)
     .eq('user_id', userId)
     .eq('status', 'active');
-  if (presenceError) return reply({ error: 'Could not update player presence.' }, 500);
   for (let attempt = 0; attempt < 32; attempt++) {
-    const [roomResult, membersResult] = await timings.measure('database', () =>
+    const [roomResult, membersResult, presenceResult] = await timings.measure('database', () =>
       Promise.all([
         attempt === 0 && initialRoom
           ? { data: initialRoom, error: null }
           : service.from('bingo_rooms').select('state, revision, expires_at').eq('code', code).maybeSingle(),
         service.from('bingo_room_members').select('player_id, user_id, status, last_seen_at').eq('room_code', code),
+        attempt === 0 ? presenceUpdate : null,
       ]),
     );
+    if (presenceResult?.error) return reply({ error: 'Could not update player presence.' }, 500);
     const { data: room, error: roomError } = roomResult;
     if (roomError) return reply({ error: 'Could not load game state.' }, 500);
     if (!room || new Date(room.expires_at).getTime() <= Date.now())
@@ -74,7 +76,10 @@ export async function executeGameplay({
     const snapshot = structuredClone(room.state);
     for (const player of Object.values(snapshot.players)) {
       const member = members.find((entry) => entry.player_id === player.id);
-      player.connected = member?.status === 'active' && Date.now() - new Date(member.last_seen_at).getTime() < 120_000;
+      // The sender's presence write runs alongside this read, so their row may still look stale.
+      player.connected =
+        member?.status === 'active' &&
+        (player.id === playerId || Date.now() - new Date(member.last_seen_at).getTime() < 120_000);
     }
     const result = applyServerGameAction(snapshot, playerId, action, viewBatch);
     const changed = JSON.stringify(result.state) !== JSON.stringify(room.state);
@@ -98,17 +103,23 @@ export async function executeGameplay({
     if (!commit.data?.saved) return reply({ error: 'Game action could not be committed.' }, 409);
     if (commit.data.unchanged)
       return reply({ ok: true, state: commit.data.state, revision: commit.data.revision, code, unchanged: true });
+    const deliver = async () => {
+      try {
+        const messages = [{ t: 'state', state: commit.data.state }, ...(commit.data.replayed ? [] : result.messages)];
+        await timings.measure('broadcast', async () => {
+          if (broadcastMany) await broadcastMany(code, messages, 'pserver');
+          else for (const message of messages) await broadcast(code, message, 'pserver');
+        });
+        return false;
+      } catch {
+        report('relay_delivery_pending', 'publish', 200);
+        return true;
+      }
+    };
+    // With a background runner the sender gets the saved state without waiting for everyone else's copy.
     let deliveryPending = false;
-    try {
-      const messages = [{ t: 'state', state: commit.data.state }, ...(commit.data.replayed ? [] : result.messages)];
-      await timings.measure('broadcast', async () => {
-        if (broadcastMany) await broadcastMany(code, messages, 'pserver');
-        else for (const message of messages) await broadcast(code, message, 'pserver');
-      });
-    } catch {
-      deliveryPending = true;
-      report('relay_delivery_pending', 'publish', 200);
-    }
+    if (defer) defer(deliver());
+    else deliveryPending = await deliver();
     return reply({
       ok: true,
       state: commit.data.state,

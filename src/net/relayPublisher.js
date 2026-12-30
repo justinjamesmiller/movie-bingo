@@ -45,7 +45,7 @@ export class RelayPublisher {
           result = await client._relayRequest('publish', values);
           break;
         } catch (error) {
-          if (!requestId || !client._serverGameplayEnabled || !error.retryable || attempt === 2) throw error;
+          if (!requestId || !error.retryable || attempt === 2) throw error;
         }
       }
       if (fingerprint) client._uncertainActions.delete(fingerprint);
@@ -70,7 +70,7 @@ export class RelayPublisher {
     const request = independent ? publish() : client._publishQueue.then(publish);
     if (!independent) client._publishQueue = request.catch(() => {});
     return request.catch((error) => {
-      if (fingerprint && client._serverGameplayEnabled && error.retryable) {
+      if (fingerprint && error.retryable) {
         client._uncertainActions.set(fingerprint, { requestId, revision: actionRevision, message });
         if (client._uncertainActions.size > 32)
           client._uncertainActions.delete(client._uncertainActions.keys().next().value);

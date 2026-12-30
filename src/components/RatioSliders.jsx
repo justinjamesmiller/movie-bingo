@@ -1,4 +1,4 @@
-import { GENERAL_PERCENT_OPTIONS } from '../data/tropes.js';
+import { GENERAL_PERCENT_OPTIONS } from '../data/tropeSettings.js';
 import { ratioTotal } from '../utils/ratios.js';
 
 export default function RatioSliders({ title, entries, values, onChange }) {

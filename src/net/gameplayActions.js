@@ -2,6 +2,7 @@ export const SERVER_GAMEPLAY_ACTIONS = new Set([
   'recordTropeView',
   'flushViews',
   'setWager',
+  'setReady',
   'proposeWagerChange',
   'proposeBoardSwap',
   'claim',
@@ -23,9 +24,12 @@ export const SERVER_GAMEPLAY_ACTIONS = new Set([
   'requestBoardRecovery',
   'respondToBoardRecovery',
   'cancelBoardRecovery',
+  'updateRules',
+  'setTeam',
 ]);
 
 export const HOST_ONLY_ACTIONS = new Set([
+  'updateRules',
   'start',
   'reset',
   'gameOver',

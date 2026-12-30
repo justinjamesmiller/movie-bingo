@@ -8,12 +8,9 @@ import {
   GENERAL_PERCENT_OPTIONS,
   GENRES,
   getEligibleTropeTexts,
-  getSubgenres,
-  getTropeSubgenres,
   pickTropePool,
   SUBGENRES_BY_GENRE,
   TOTAL_TROPES_OPTIONS,
-  tropeHasGenre,
   tropeHasSubgenre,
   TROPES,
 } from './tropes.js';
@@ -144,15 +141,34 @@ describe('GENRES / SUBGENRES_BY_GENRE data integrity', () => {
       expect(count, `tv/${subgenre} should have >=40 tropes`).toBeGreaterThanOrEqual(40);
     }
   });
-});
 
-describe('getSubgenres', () => {
-  it('returns the subgenre list for a known genre', () => {
-    expect(getSubgenres('horror')).toBe(SUBGENRES_BY_GENRE.horror);
-  });
+  it('includes major holiday movie subgenres with curated holiday tropes', () => {
+    const subgenres = new Set(SUBGENRES_BY_GENRE.holiday.map((subgenre) => subgenre.id));
+    for (const id of [
+      'christmas',
+      'halloween',
+      'valentines-day',
+      'new-years-eve',
+      'thanksgiving',
+      'easter',
+      'st-patricks-day',
+      'hanukkah',
+      'independence-day',
+      'lunar-new-year',
+    ]) {
+      expect(subgenres.has(id)).toBe(true);
+    }
 
-  it('falls back to the default genre for an unknown genre id', () => {
-    expect(getSubgenres('not-a-real-genre')).toBe(SUBGENRES_BY_GENRE.horror);
+    expect(
+      TROPES.some(
+        (trope) => trope.text === 'Santa is spotted in person' && tropeHasSubgenre(trope, 'holiday', 'christmas'),
+      ),
+    ).toBe(true);
+    expect(
+      TROPES.some(
+        (trope) => trope.text === 'Trick-or-treaters arrive early' && tropeHasSubgenre(trope, 'holiday', 'halloween'),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -173,7 +189,7 @@ describe('getEligibleTropeTexts', () => {
 
   it('never mixes tropes from a different genre', () => {
     const texts = getEligibleTropeTexts('comedy', 'rom-com');
-    const comedyTexts = new Set(TROPES.filter((tr) => tropeHasGenre(tr, 'comedy')).map((tr) => tr.text));
+    const comedyTexts = new Set(TROPES.filter((tr) => tr.subgenresByGenre?.comedy).map((tr) => tr.text));
     for (const text of texts) {
       expect(comedyTexts.has(text)).toBe(true);
     }
@@ -199,7 +215,7 @@ describe('pickTropePool', () => {
     // What must never happen is drawing a trope that is *only* tagged 'general'.
     const horrorGeneralOnlyTexts = new Set(
       TROPES.filter((tr) => {
-        const subgenres = getTropeSubgenres(tr, 'horror');
+        const subgenres = tr.subgenresByGenre?.horror || [];
         return subgenres.length === 1 && subgenres[0] === 'general' && !tropeHasSubgenre(tr, 'comedy', 'general');
       }).map((tr) => tr.text),
     );

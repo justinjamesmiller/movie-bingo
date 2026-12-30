@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropes.js';
+import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropeSettings.js';
 import ModalShell from './ModalShell.jsx';
-import SceneContextFields, { suppliedSceneContext } from './SceneContextFields.jsx';
 
 export default function ProposeReplaceModal({
   text,
@@ -12,7 +11,6 @@ export default function ProposeReplaceModal({
   playerCount = 2,
 }) {
   const [genre, setGenre] = useState(defaultGenre);
-  const [sceneContext, setSceneContext] = useState({ note: '', timestamp: '' });
   const [subgenre, setSubgenre] = useState(defaultSubgenre);
 
   function handleGenreChange(newGenre) {
@@ -49,16 +47,8 @@ export default function ProposeReplaceModal({
             ? 'Choose a replacement from the offered tropes in that sub-genre. No group vote is needed.'
             : 'This asks the group to approve the swap. If approved, you choose a replacement from the offered tropes in that sub-genre.'}
         </p>
-        <SceneContextFields value={sceneContext} onChange={setSceneContext} />
         <div className="claim-vote-buttons cancel-claim-btn">
-          <button
-            className="btn agree"
-            onClick={() =>
-              suppliedSceneContext(sceneContext)
-                ? onConfirm(genre, subgenre, suppliedSceneContext(sceneContext))
-                : onConfirm(genre, subgenre)
-            }
-          >
+          <button className="btn agree" onClick={() => onConfirm(genre, subgenre)}>
             👍 {playerCount === 1 ? 'Swap it' : 'Propose it'}
           </button>
           <button className="btn disagree" onClick={onCancel}>

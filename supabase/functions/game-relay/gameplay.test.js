@@ -118,6 +118,18 @@ describe('gameplay request snapshot reuse', () => {
     expect(result.body.state.players.p1.wagered).toEqual([0]);
     expect(service.rpc).toHaveBeenCalledTimes(1);
   });
+  it('replies with the committed state while a deferred broadcast is still in flight', async () => {
+    const { input, broadcast } = fixture();
+    let fail;
+    broadcast.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    let background;
+    const result = await executeGameplay({ ...input, defer: (task) => (background = task) });
+    expect(result.body.state.players.p1.wagered).toEqual([0]);
+    fail(new Error('Realtime unavailable'));
+    await background;
+    expect(input.report).toHaveBeenCalledWith('relay_delivery_pending', 'publish', 200);
+  });
+
   it('reuses the already-loaded room, validates fresh membership, and commits before broadcasting', async () => {
     const { input, service, broadcast, counts } = fixture();
     const result = await executeGameplay(input);

@@ -11,31 +11,57 @@ export default function HelpModal({ onClose }) {
           <h4>📖 Guided tutorial</h4>
           <p className="hint">
             A guided overlay starts when you enter a game, with different tips for hosts and players. It covers your
-            board, optional wagers, sound notifications, and live play. The optional advanced branch includes Call it
-            next and light/dark mode. Pause it with the close button or Escape, or choose Skip tutorial on this device
-            to turn automatic guidance off. Menu's Start tutorial turns it back on. Guidance pauses for votes, modals,
-            menus, and celebrations.
+            board, viewing other players' boards, optional wagers, readiness, sound notifications, voting, and catch-up
+            notices. It also points out problem reporting and shared team boards. The optional advanced branch includes
+            Call it next, win patterns and teams, host difficulty/reset controls, and light/dark mode. Pause it with the
+            close button or Escape, or choose Skip tutorial on this device to turn automatic guidance off. Menu's Start
+            tutorial turns it back on. Guidance pauses for votes, modals, menus, and celebrations.
           </p>
           <h4>🎯 Objective</h4>
           <p className="hint">
-            Everyone gets a 5x5 board of movie/TV tropes. When a trope happens on screen, mark it. Get 5 in a row (any
-            direction) for a bingo! Completing a line is detected automatically — you'll get a celebration banner, a
-            sound if enabled, and a glowing highlight around the winning line.
+            Everyone plays on a 5x5 board of movie/TV tropes. When a trope happens on screen, claim it for group
+            approval; accepted tropes mark matching spaces on every board. Lines (five in a row, column, or diagonal)
+            are the default win pattern. Hosts can also choose four corners, X (both diagonals), or blackout (every
+            space), in any combination. Each completed pattern counts as one bingo and is detected automatically —
+            you'll get a celebration banner, a sound if enabled, and a highlight around the winning pattern.
           </p>
 
           <h4>🎬 Hosting &amp; Joining</h4>
           <p className="hint">
             The host chooses one or more genres and can look up a movie or TV show, or enter a title manually. Choose
-            Sub-genres to reveal specific categories. Advanced Host Setup includes a free center space, optional custom
-            genre/sub-genre ratios, a 25–60 trope pool (40 by default), and custom tropes with optional presets; Reset
-            Game offers these settings for the next watch. The host setup page also offers an optional recovery password
-            when creating the game, or you can set/replace it later in Menu → Advanced Options → Host Settings. Movie
-            search results show 🎬/📺 so you can tell them apart. Everyone else enters their name and the 4-character
-            game code to join — or uses the menu's invite link or QR code. If lookup is unavailable or cannot find the
-            title, enter Manual title and choose Use manual title before hosting. Your selected genres remain unchanged.
+            Sub-genres to reveal specific categories, including Holiday sub-genres for Christmas, Halloween, Valentine's
+            Day, New Year's Eve / Day, Thanksgiving, Easter, St. Patrick's Day, Hanukkah, Independence Day, and Lunar
+            New Year. IMDb-linked Wikidata labels or explicit holiday context in a plot summary may suggest a matching
+            holiday sub-genre for a selected title; adjust the suggestions as needed. If Wikidata times out, a notice
+            appears while suggestions retry once. Cancel retry keeps the movie and uses plot-based suggestions. Advanced
+            Host Setup includes a free center space, optional custom genre/sub-genre ratios, and custom tropes with
+            optional presets. Game difficulty selects the trope pool size in both simple and advanced setup; Reset Game
+            offers these settings for the next watch. Guest hosting needs no account or email. The host setup page also
+            offers an optional recovery password when creating the game, or you can set/replace it later in Menu →
+            Advanced Options → Host Settings. Movie search results show 🎬/📺 so you can tell them apart. Everyone else
+            enters their name and the 4-character game code to join — or uses the menu's invite link or QR code. If
+            lookup is unavailable or cannot find the title, enter Manual title and choose Use manual title before
+            hosting. Your selected genres remain unchanged.
           </p>
           <p className="hint">
-            The original host can set a unique recovery password of 2 to 128 characters in Advanced Options → Host
+            Optionally use Host Account → Email me a sign-in link to sign up or sign in. Verified account hosts create
+            games without a separate recovery password. Your games lists that account's unexpired hosted watches; choose
+            Resume to restore the original host seat, board, and progress on a signed-in device. Existing guest games
+            keep their password/session recovery method and are not automatically added to the account. If email
+            delivery is unavailable, you can still host as a guest with or without an optional password.
+          </p>
+          <h4>Quick host verification</h4>
+          <p className="hint">
+            When enabled, human verification is required before creating a game or requesting an email sign-in link. A
+            valid verified session skips another challenge for up to 12 hours; refreshing or creating another game does
+            not restart that expiry. Open your email link in the same browser and profile to reuse verification. Signing
+            out, using a new session or device, or an expired verification can require a new challenge. Joining,
+            reconnecting, and recovering an existing game do not require this challenge. If verification fails or
+            expires, use Retry; Cancel returns to setup without creating a game or sending a link. Check your connection
+            or content blocker if the widget cannot load.
+          </p>
+          <p className="hint">
+            The original guest host can set a unique recovery password of 2 to 128 characters in Advanced Options → Host
             Settings. On a new device, open Join a Game, select Are you a Host?, and enter the recovery password with
             the game code to restore that host seat after the old device has disconnected. If it still appears
             connected, wait up to about a minute and try again.
@@ -44,6 +70,15 @@ export default function HelpModal({ onClose }) {
             The menu begins with simple details. Tap Genres to view selected sub-genres and their general mix, or use
             Advanced Options to reveal the less-common game controls.
           </p>
+          <h4>Recommend permanent tropes</h4>
+          <p className="hint">
+            Anyone can choose Menu → Recommend Permanent Tropes before, during, or after play. Use one free-text field
+            for as many recommendations as you like: names alone are enough, and genres, sub-genres, explanations, and
+            examples are optional. Add a reply email only if you want a response. Your text, player name, game code, and
+            optional email go to the maintainer through Discord, not to other players. Requests are reviewed for the
+            permanent library and do not add tropes to the current game. Long submissions are sent in parts; if delivery
+            fails, acknowledged parts stay sent and unsent text is kept so you can retry it.
+          </p>
           <p className="hint">
             Hosts can update the movie or TV show by tapping its title during a game. An IMDb-selected title refreshes
             the visual theme and poster treatment, while the current board and trope pool stay unchanged. Everyone can
@@ -51,6 +86,21 @@ export default function HelpModal({ onClose }) {
             a new manual title.
           </p>
 
+          <h4>Pre-game ready check</h4>
+          <p className="hint">
+            Review your board and optional wagers, then choose I'm ready in Players. Everyone sees each player's status
+            and the ready count. Choose Not ready to change your mind. Wager or board changes clear your readiness;
+            changing the movie before play and resetting the game clear everyone's readiness. Disconnected players do
+            not count as ready. The host can still start without waiting for everyone.
+          </p>
+          <h4>Game difficulty</h4>
+          <p className="hint">
+            Host setup offers Simplest (25 tropes), Easy (30), Medium (40, the default), Hard (50), and Extreme (60).
+            Fewer unique tropes means more overlap between boards and generally quicker bingos. Boards remain 5x5. Game
+            difficulty is the only pool-size selector in both simple and advanced setup. Reset Game lets you choose a
+            difficulty for the next watch and preserves an existing custom size, such as 35, until you choose another
+            difficulty. Custom tropes are added on top; a smaller available genre pool can limit the total.
+          </p>
           <h4>💰 Wagering (before the game starts)</h4>
           <p className="hint">
             Before the game starts, tap a trope on your board and choose Wager this trope to predict it will happen.
@@ -127,8 +177,17 @@ export default function HelpModal({ onClose }) {
             &amp; Stats, or View waiting proposals, shows waiting proposals and lets you withdraw your own. Matching
             proposals merge; connected proposers vote automatically when their turn starts. Replacement choices finish
             before the next vote. A game allows 30 waiting entries, with five new entries per player. You can optionally
-            add a scene note and a free-form movie timestamp to a trope proposal. Accepted trope details show the
-            original proposal context without allowing edits.
+            add a scene note and a free-form movie timestamp to a trope proposal, except a swap. Accepted trope details
+            show the original proposal context without allowing edits.
+          </p>
+          <h4>Catch-up after reconnecting or missing a vote</h4>
+          <p className="hint">
+            If activity occurred while you were disconnected, While you were away appears when you reconnect. You also
+            get a catch-up notice if a vote finishes without your vote, even if you stayed connected. Open View catch-up
+            to see completed votes and outcomes, recent activity after reconnecting, and changes to your board. Your
+            board updates automatically. The notice does not open a modal or interrupt an active vote; Dismiss catch-up
+            clears it, and already reported events are not repeated. Only retained recent history is available after a
+            long absence.
           </p>
           <h4>👎 Vote Reasons</h4>
           <p className="hint">
@@ -161,7 +220,9 @@ export default function HelpModal({ onClose }) {
             Stuck with a board you can't do anything with? Advanced Options → My Tools → Swap My Whole Board asks the
             group to re-deal your 5x5 board from the same trope pool, keeping the free center if enabled. Some tropes
             may appear again. If approved, anything the group has already accepted stays marked, and your wagers are
-            cleared. Use Manage Wagers to propose new picks. When playing alone, the re-deal applies immediately.
+            cleared. Before the game starts, you can also request a re-deal; it clears your ready status, and you can
+            choose new wagers by tapping spaces. After starting, use Manage Wagers to propose new picks. When playing
+            alone, the re-deal applies immediately.
           </p>
 
           <h4>🎯 All Wagers</h4>
@@ -175,10 +236,16 @@ export default function HelpModal({ onClose }) {
             A running log of game starts, ends and resets; player joins, removals and recoveries; approved trope and
             wager changes; and trope proposals that were not accepted. Entries include timestamps. Unaccepted proposals
             include anonymous decline-reason totals, or say when no reasons were provided — handy for catching up if you
-            looked away from the app for a bit.
+            looked away from the app for a bit. The feed is also available in the lobby.
           </p>
 
           <h4>📊 Player &amp; Game Stats</h4>
+          <p className="hint">
+            Select a player’s name, then View Board, to open their live, read-only board. It shows their name, accepted
+            tropes, wagers, calls, successful callers, and completed bingo lines. Use the Player selector or the arrows
+            on either side of the board to switch players, including disconnected players. Viewing another board never
+            submits claims, votes, or wager changes. The arrows wrap through seat order, not alphabetical order.
+          </p>
           <p className="hint">
             In Advanced Options, Game Stats summarizes the current watch for everyone. Tap another player's name to see
             their current tropes, bingos, and wager hits without adding extra numbers to the player list. Tap your own
@@ -221,11 +288,17 @@ export default function HelpModal({ onClose }) {
             player's tropes marked, bingos, and wagers hit, with 🏆 for the most tropes marked, 🎉 for the most bingos,
             and 🎯 for the most wagers hit. These markers appear only for a sole leader, not tied totals. You can reopen
             the recap later from the menu's "View Recap" option. If an after-credits scene adds more tropes, the host
-            can use "Resume Game" to reopen play. Ending a game clears reconnect data until it is resumed.
+            can use "Resume Game" to reopen play. Ended watches do not appear in the saved-seat Reconnect card. Account
+            hosts can still open their unexpired finished watches from Host Account → Your games if they retain their
+            original host seat, then use Resume Game.
           </p>
           <p className="hint">
             Highlights also show successful callers, multi-line bingo moments, and the latest ten debated outcomes,
             including scene context and anonymous reason totals. Ending or resetting clears waiting proposals.
+          </p>
+          <p className="hint">
+            "Share recap" creates an image of the standings and your board. Hosts can choose "Play another" to open the
+            Reset Game options for the next watch.
           </p>
         </details>
 
@@ -235,7 +308,16 @@ export default function HelpModal({ onClose }) {
           <p className="hint">
             Advanced Options → My Tools → Accessibility includes larger text, a readable list instead of the grid,
             visible space-state labels, and reduced animations. Settings are saved only on your device. Focus a board
-            space and press Enter or Space to open it.
+            space and press Enter or Space to open it. Pop-up windows keep keyboard focus inside; Tab and Shift+Tab wrap
+            through available controls. Escape closes a dismissible window without confirming an action or voting.
+            Closing returns focus to the opener when available, or to the game menu if it was removed.
+          </p>
+          <h4>📱 Keep screen awake</h4>
+          <p className="hint">
+            Keep screen awake is on by default when supported and requests a screen wake lock while the game is visible.
+            You can turn this off in Advanced Options → My Tools. Your browser may deny or release the lock, for example
+            on low battery or when you switch apps; it is requested again when you return. The game still works without
+            a wake lock, so check your device's screen timeout if it keeps sleeping.
           </p>
           <h4>🧑‍🎤 Avatars</h4>
           <p className="hint">
@@ -254,9 +336,21 @@ export default function HelpModal({ onClose }) {
             When hosting or resetting, you can type in your own custom trope(s) to mix into the pool. Use the optional
             trope presets in Advanced Host Setup or Reset Game to include subjective production judgments, continuity or
             period errors, implausible plot armor, product placement, substance use, or language-sensitive tropes; they
-            are never drawn automatically. Mid-game, use Advanced Options → My Tools → Submit Custom Trope to propose a
-            brand-new one on the spot — it goes through the same majority vote as any other claim, and joins the pool if
-            approved.
+            are never drawn automatically. In the lobby, use Advanced Options → My Tools → Submit Custom Trope to
+            propose an unmarked addition to the pool or a replacement on affected boards. The group votes, or it applies
+            immediately when playing alone. A pool addition does not change existing boards. Replacing a trope clears
+            wagers on it. Mid-game, use the same tool to propose a brand-new one on the spot. Choose Add without
+            claiming it happened to add it unmarked to the pool, without changing existing boards. Otherwise it is a
+            claim that the trope happened. Either choice is voted on.
+          </p>
+
+          <p className="hint">
+            Select Replace an existing trope to swap your custom trope for any trope in the entire game pool, even an
+            accepted trope or one not on your board. The group approves the full swap (immediately when playing alone).
+            Approval replaces the old trope on every affected board and in the pool without changing its size. The new
+            trope starts unmarked and must be claimed later. Existing marks, wagers, and successful-call markers for the
+            old trope are removed, and bingos may be lost. An ordinary custom claim adds the new trope as happened; the
+            unmarked option adds it only to the pool.
           </p>
 
           <h4>🧰 Other buttons</h4>
@@ -287,6 +381,16 @@ export default function HelpModal({ onClose }) {
           <h4>👑 Host-only</h4>
           <ul className="help-list">
             <li>
+              <strong>Win patterns &amp; teams</strong> — in Advanced Options → Host Settings (also in Advanced Host
+              Setup and Reset Game). Choose any mix of lines, four corners, X, and blackout; each completed pattern is a
+              bingo. Choose 2 to 5 teams. Shared team board gives teammates the same board and wager picks, with each
+              team bingo counted once. Own boards, team total keeps personal boards and wagers and adds up teammates'
+              bingos. Everyone still votes individually. With Random &amp; balanced assignment, players can switch teams
+              in the lobby; the host can move anyone. With Host assigns, only hosts choose teams. After the game starts,
+              rule changes need a player vote; switching to shared boards or changing their team count deals fresh team
+              boards, keeps accepted tropes marked, and releases wagers.
+            </li>
+            <li>
               <strong>Start Game</strong> — locks in wagers and begins play.
             </li>
             <li>
@@ -307,7 +411,7 @@ export default function HelpModal({ onClose }) {
               <strong>Add Host</strong> — give another connected player host permissions while you remain in the game.
               They receive a notice explaining their new controls. Hosts have the same controls, can add more hosts, and
               can resign as host once another host remains. Recovery password settings remain exclusive to the original
-              host.
+              guest host; account-hosted games use account recovery instead.
             </li>
             <li>
               <strong>Manage a player</strong> — click another player&apos;s name or avatar to add them as a host or
@@ -340,25 +444,37 @@ export default function HelpModal({ onClose }) {
             drops, a red banner appears at the top of the screen so you know to check your network.
           </p>
 
+          <h4>🐞 Report a problem</h4>
+          <p className="hint">
+            Use the bug button beside sound and help in the header, even before joining or reconnecting. Describe what
+            happened in up to 1,500 characters and optionally add a reply email. Expand Details included to review the
+            build, browser, screen, connection, and recent events from this tab before sending. Your report and optional
+            email go to the maintainer through Discord, not to other players; verified game-seat details may also be
+            attached. If delivery fails, your text stays in the open window for manual retry. Closing the window
+            discards the draft, and uncertain network timeouts can cause duplicates if you retry.
+          </p>
+
           <h4>📲 Install as an app</h4>
           <p className="hint">
             Most browsers let you "Add to Home Screen" or "Install" this page for a more app-like experience on movie
-            night — look for that option in your browser's menu.
+            night — look for that option in your browser's menu. Cached pages do not make the game playable offline:
+            hosting, joining, and live multiplayer still need a network connection.
           </p>
 
           <h4>🔌 Disconnects</h4>
           <p className="hint">
             Claims, votes, calls, and player tools continue if every host disconnects. Host-only controls and approval
-            of new mid-game players still require a host. This requires the updated server relay; older deployments
-            pause until a host reconnects. Disconnected seats retain a short presence grace period. If you get
-            disconnected (including the host), reopening the app offers a "Reconnect" option to resume your same board
-            and progress from its saved player seat. If the game has disconnected seats, the join flow offers them as
-            reclaim options; only the matching authenticated identity can reclaim a seat, restoring its board, marks,
-            and wagers. Otherwise choose to join as a new player, which still needs host approval after play starts. The
-            home-page option appears only while the server confirms the saved game and seat are active; it disappears
-            after expiry or game end. Reconnect is unavailable after deliberately leaving a game. If you change devices
-            as a guest, join as a new player and ask the host to restore your old board; original hosts can recover with
-            their recovery password.
+            of new mid-game players still require a host. The app tries to reconnect automatically while preserving your
+            board. Check your network first. If you choose Cancel reconnect, use Reconnect to retry; pausing does not
+            erase progress. Disconnected seats retain a short presence grace period. If you get disconnected (including
+            the host), reopening the app offers a "Reconnect" option to resume your same board and progress from its
+            saved player seat. If the game has disconnected seats, the join flow offers them as reclaim options; only
+            the matching authenticated identity can reclaim a seat, restoring its board, marks, and wagers. Otherwise
+            choose to join as a new player, which still needs host approval after play starts. The home-page option
+            appears only while the server confirms the saved game and seat are active; it disappears after expiry or
+            game end. Reconnect is unavailable after deliberately leaving a game. If you change devices as a guest, join
+            as a new player and ask the host to restore your old board; original hosts can recover with their recovery
+            password.
           </p>
         </details>
 

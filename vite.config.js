@@ -15,6 +15,14 @@ export default defineConfig({
       reporter: ['text', 'html'],
       include: ['src/**/*.{js,jsx}', 'supabase/functions/**/*.js'],
       exclude: ['src/main.jsx', 'src/test/**', '**/*.test.{js,jsx}'],
+      thresholds: {
+        statements: 85,
+        branches: 80,
+        functions: 80,
+        lines: 88,
+        'src/net/relay.js': { statements: 90, branches: 78, functions: 90, lines: 94 },
+        'src/utils/gameCatchUp.js': { statements: 92, branches: 88, functions: 90, lines: 94 },
+      },
     },
   },
   build: {

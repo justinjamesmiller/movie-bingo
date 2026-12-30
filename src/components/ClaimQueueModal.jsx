@@ -17,8 +17,18 @@ export default function ClaimQueueModal({ queue, players, myId, onWithdraw, onBr
               {queue.map((entry) => (
                 <li key={entry.id}>
                   <strong>{entry.text}</strong>
+                  {entry.meta?.replacementText && (
+                    <p className="hint">Replace with: {entry.meta.replacementText} (unmarked)</p>
+                  )}
                   <p className="hint">
-                    {entry.kind === 'replace' ? 'Swap' : entry.kind === 'unmark' ? 'Undo' : 'Mark'} ·{' '}
+                    {entry.kind === 'replace'
+                      ? 'Swap'
+                      : entry.kind === 'unmark'
+                        ? 'Undo'
+                        : entry.meta?.poolOnly
+                          ? 'Add to pool'
+                          : 'Mark'}{' '}
+                    ·{' '}
                     {entry.proposedBy
                       .map((id) => formatPlayerName(players.find((player) => player.id === id)))
                       .join(', ')}

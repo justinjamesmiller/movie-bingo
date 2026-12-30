@@ -1,7 +1,7 @@
 import { getCompletedLines } from './bingoLines.js';
 
-export function getCurrentPlayerMetrics(player, freeSpace = false, callStats = {}) {
-  const bingos = getCompletedLines(player.marked).length;
+export function getCurrentPlayerMetrics(player, freeSpace = false, callStats = {}, winPatterns) {
+  const bingos = getCompletedLines(player.marked, winPatterns).length;
   const wagerHits = player.wagered.filter((index) => player.marked.includes(index)).length;
   const tropes = player.marked.filter((index) => !(freeSpace && index === 12)).length;
   return {

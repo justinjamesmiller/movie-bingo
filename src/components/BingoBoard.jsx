@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { CENTER_INDEX } from '../data/tropes.js';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CENTER_INDEX } from '../data/tropeSettings.js';
 import { formatPlayerName } from '../utils/playerName.js';
 
-function BingoCell({
+const EMPTY_CALLERS = [];
+
+const BingoCell = memo(function BingoCell({
   index,
   text,
   isFreeSpace,
@@ -17,6 +19,7 @@ function BingoCell({
   flash,
   onLine,
   onCellClick,
+  readOnly,
 }) {
   const callHit = marked && successfulCallers.length > 0;
   const displayedCallers = callHit ? successfulCallers : callers;
@@ -34,16 +37,16 @@ function BingoCell({
   return (
     <div
       className={classes.join(' ')}
-      role="button"
-      tabIndex={isFreeSpace ? -1 : 0}
+      role={readOnly ? 'group' : 'button'}
+      tabIndex={readOnly ? undefined : isFreeSpace ? -1 : 0}
       aria-label={`Board space: ${text}${marked ? ', accepted' : ''}${wagered ? ', wagered' : ''}${called ? ', called' : ''}${callHit ? ', successful call' : ''}`}
       onKeyDown={(event) => {
-        if (!isFreeSpace && (event.key === 'Enter' || event.key === ' ')) {
+        if (!readOnly && !isFreeSpace && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
           onCellClick(index);
         }
       }}
-      onClick={() => onCellClick(index)}
+      onClick={readOnly ? undefined : () => onCellClick(index)}
     >
       {text}
       {(listView || showStateLabels) && (
@@ -92,7 +95,7 @@ function BingoCell({
       )}
     </div>
   );
-}
+});
 
 export default function BingoBoard({
   board,
@@ -107,7 +110,13 @@ export default function BingoBoard({
   pending,
   highlightedCells,
   onCellClick,
+  readOnly = false,
 }) {
+  const onCellClickRef = useRef(onCellClick);
+  useLayoutEffect(() => {
+    onCellClickRef.current = onCellClick;
+  }, [onCellClick]);
+  const handleCellClick = useCallback((index) => onCellClickRef.current(index), []);
   const markedKey = marked.join(',');
   const boardKey = JSON.stringify(board);
   const prevMarkedRef = useRef(new Set(marked));
@@ -129,7 +138,7 @@ export default function BingoBoard({
   }, [markedKey, boardKey]);
 
   return (
-    <div className={`bingo-board${listView ? ' bingo-board-list' : ''}`}>
+    <div className={`bingo-board${listView ? ' bingo-board-list' : ''}${readOnly ? ' bingo-board-read-only' : ''}`}>
       {board.map((text, index) => (
         <BingoCell
           key={index}
@@ -139,14 +148,15 @@ export default function BingoBoard({
           wagered={wagered.includes(index)}
           marked={marked.includes(index)}
           called={calledIndexes.includes(index)}
-          callers={callersByText[text] || []}
-          successfulCallers={successfulCallersByText[text] || []}
+          callers={callersByText[text] || EMPTY_CALLERS}
+          successfulCallers={successfulCallersByText[text] || EMPTY_CALLERS}
           listView={listView}
           showStateLabels={showStateLabels}
           pending={pending}
           flash={flashSet.has(index)}
           onLine={!!highlightedCells?.has(index)}
-          onCellClick={onCellClick}
+          onCellClick={handleCellClick}
+          readOnly={readOnly}
         />
       ))}
     </div>

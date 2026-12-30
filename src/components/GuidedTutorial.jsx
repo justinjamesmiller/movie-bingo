@@ -14,7 +14,7 @@ function tutorialSteps(isHost, started) {
       id: 'board',
       target: 'board',
       title: 'Explore your board',
-      body: 'Tap a trope to see what it means and an example. Everyone has their own board, so take a look around.',
+      body: 'Tap a trope to see what it means and an example. Boards are 5x5. In Shared team board mode, teammates share their board and wager picks; otherwise boards and wagers are personal. Select a player’s name, then View Board, to inspect their live, read-only board, including marks, wagers, calls, and bingo lines. Switch players with the dropdown or side arrows; disconnected players keep their saved boards.',
       action: 'browse',
       label: 'Browse a trope',
     },
@@ -24,7 +24,7 @@ function tutorialSteps(isHost, started) {
             id: 'claim',
             target: 'board',
             title: 'Spot it, then claim it',
-            body: 'When a trope happens on screen, tap its space and submit it. Submitting counts as your approval; playing alone, the trope is accepted immediately. Accepted tropes turn green, and completed lines celebrate automatically.',
+            body: 'When a trope happens on screen, tap its space and submit it. Submitting counts as your approval; playing alone, the trope is accepted immediately. Accepted tropes mark matching spaces on every board. The host selects win patterns: lines, four corners, X (both diagonals), or blackout. Each completed pattern counts as a bingo and celebrates automatically.',
             action: 'browse',
             label: 'Open a trope',
           },
@@ -34,13 +34,19 @@ function tutorialSteps(isHost, started) {
             title: 'Your vote matters',
             body: 'When someone proposes a trope or a swap, a prompt asks you to agree or disagree. The proposer already counts as an approval. You can add an anonymous reason when disagreeing. Close vote hides the prompt; Restore vote reopens it while pending. Closing does not pause the deadline. Advanced options reveals queue controls, then disappears until the next proposal.',
           },
+          {
+            id: 'catch-up',
+            target: 'board',
+            title: 'Catch up without interrupting play',
+            body: 'If activity happened while you were disconnected, While you were away appears after reconnecting. You missed a vote also appears when a vote finishes without your vote, even while connected. Open View catch-up for outcomes and board changes; your board updates automatically. Dismiss catch-up clears the notice without interrupting a current vote. Only retained recent history is available after a long absence.',
+          },
         ]
       : [
           {
             id: 'wagers',
             target: 'board',
             title: 'Add a little friendly suspense',
-            body: 'Tap a non-free trope on your board, then choose Wager this trope to predict it will happen. Expand About wagering beside the action to learn more. Pick up to five; your picks lock when the host starts. Playing without wagers is just as valid.',
+            body: 'Tap a non-free trope on your board, then choose Wager this trope to predict it will happen. Expand About wagering beside the action to learn more. Pick up to five; your picks lock when the host starts. Playing without wagers is just as valid. Later changes need group approval through Advanced Options → My Tools → Manage Wagers.',
             action: 'browse',
             label: 'Explore optional wagers',
           },
@@ -58,7 +64,7 @@ function tutorialSteps(isHost, started) {
                   id: 'start',
                   target: 'start',
                   title: 'Start when everyone is ready',
-                  body: 'Start Game begins play and locks the optional wager picks. You do not need advanced settings to have a complete game. The guide will switch to playing tips when you start.',
+                  body: "Review your board and optional wagers, then choose I'm ready in Players. Everyone sees the ready count; disconnected players are not marked ready. Wager or board changes clear readiness. Start Game begins play and locks wager picks, but you can start without waiting for everyone to be ready. The guide switches to playing tips when you start.",
                 },
               ]
             : [
@@ -66,7 +72,7 @@ function tutorialSteps(isHost, started) {
                   id: 'ready',
                   target: 'players',
                   title: 'Ready for movie night',
-                  body: 'The host starts the game when everyone is ready. Tap your own name for stats or to change your name and avatar. If the join flow offers disconnected seats, reclaim your own to restore its board, marks, and wagers, or choose to join as new. New seats need host approval after play starts. Playing tips will appear when the game starts.',
+                  body: "Review your board and optional wagers, then choose I'm ready in Players, or Not ready to change your mind. Wager or board changes clear readiness. The host can start without waiting for everyone. Tap your own name for stats or to change your name and avatar. If the join flow offers disconnected seats, reclaim your own to restore its board, marks, and wagers, or choose to join as new. New seats need host approval after play starts.",
                 },
               ]),
         ]),
@@ -74,9 +80,11 @@ function tutorialSteps(isHost, started) {
       id: 'menu',
       target: 'menu',
       title: isHost ? 'Your host essentials' : 'Keep useful tools close',
-      body: isHost
-        ? 'Menu keeps sharing and watch controls together. Accepted Tropes and Claim Queue live in Advanced Options → Explore & Stats; Accessibility is in My Tools. Player rows show the latest currently-held badge and latest superlative; open either to see all current awards. Your name opens badge progress, stats, and profile options. Original hosts can set a recovery password during host setup or change it later in Advanced Options → Host Settings.'
-        : 'Advanced Options → Explore & Stats lets you review accepted tropes and queued proposals. My Tools includes Accessibility. Player rows show the latest currently-held badge and latest superlative; open either to see all current awards. Your name opens badge progress, stats, and profile options. You can reopen this tutorial from Menu anytime.',
+      body:
+        (isHost
+          ? 'Menu keeps sharing and watch controls together. Accepted Tropes and Claim Queue live in Advanced Options → Explore & Stats; Accessibility is in My Tools. Player rows show the latest currently-held badge and latest superlative; open either to see all current awards. Your name opens badge progress, stats, and profile options. Original guest hosts can set a recovery password during host setup or change it later in Advanced Options → Host Settings. Account hosts instead sign in through Host Account and use Your games → Resume to recover their own unexpired games. When enabled, Quick host verification protects new games and email-link requests for up to 12 hours per verified session, not ordinary joining or reconnecting.'
+          : 'Advanced Options → Explore & Stats lets you review accepted tropes and queued proposals. My Tools includes Accessibility. Player rows show the latest currently-held badge and latest superlative; open either to see all current awards. Your name opens badge progress, stats, and profile options. You can reopen this tutorial from Menu anytime.') +
+        ' Menu → Recommend Permanent Tropes sends name-only or detailed suggestions to the maintainer for review, with an optional reply email; it does not change this game. Use the bug button beside sound and help to Report a problem, even before joining. Review Details included before sending your report to the maintainer through Discord; failed delivery keeps your text for retry while the window stays open.',
       action: 'menu',
       label: 'Open Menu',
     },
@@ -110,9 +118,11 @@ function TutorialFlow({
       id: 'advanced',
       target: 'menu',
       title: isHost ? 'Optional host controls' : 'Make the game your own',
-      body: isHost
-        ? 'Open Menu → Advanced Options → Host Settings for session controls. Only the original host can set or replace the recovery password. For a lost player session, open the receiving player\'s options → Recover player from. Choose Immediate, 10 seconds, 30 seconds, or 5 minutes. Timed recovery shows a countdown to you and the old player, who can stop it with "I\'m still playing". You can cancel too. Reset Game starts a new watch. Dark mode starts on every app load. My Tools → Light mode is a manual override for the current session only.'
-        : 'Advanced Options groups tools into Explore & Stats and My Tools. Explore & Stats includes the trope pool, accepted tropes, claim queue, game stats, and marathon history. My Tools includes Accessibility, wager management, custom tropes, board swapping, and Board Focus. Proposals still go to the group for approval. Dark mode starts on every app load. My Tools → Light mode is a manual override for the current session only.',
+      body:
+        (isHost
+          ? 'Open Menu → Advanced Options → Host Settings for session controls. Only the original guest host can set or replace the recovery password; account hosts use account recovery instead. For a lost player session, open the receiving player\'s options → Recover player from. Choose Immediate, 10 seconds, 30 seconds, or 5 minutes. Timed recovery shows a countdown to you and the old player, who can stop it with "I\'m still playing". You can cancel too. Reset Game starts a new watch. Game difficulty is the only pool-size selector: Simplest 25, Easy 30, Medium 40 (default), Hard 50, or Extreme 60. It is also available during host setup; boards stay 5x5. My Tools → Submit Custom Trope can replace any pool trope, including accepted ones or ones not on your board. Approval removes old marks, wagers, and successful-call markers (possibly losing bingos); the replacement starts unmarked to claim later. You can also add a custom trope to the pool unmarked without replacing one, or claim that it happened. Dark mode starts on every app load. My Tools → Light mode is a manual override for the current session only.'
+          : 'Advanced Options groups tools into Explore & Stats and My Tools. Explore & Stats includes the trope pool, accepted tropes, claim queue, game stats, and marathon history. My Tools includes Accessibility, wager management, custom tropes, board swapping, and Board Focus. Submit Custom Trope can replace any trope in the game pool, including accepted ones or ones not on your board. Group approval removes the old marks, wagers, and successful-call markers (possibly losing bingos) and adds the replacement unmarked to claim later. You can also add a custom trope to the pool unmarked without replacing one, or claim that it happened. Dark mode starts on every app load. My Tools → Light mode is a manual override for the current session only.') +
+        ' Hosts configure 2 to 5 teams and win patterns in Host Settings → Win patterns & teams. Live rule changes need a vote. Shared teams share boards and wagers and count each team bingo once; own-board teams add individual bingos.',
       action: 'advanced',
       label: 'Open advanced tools',
     });

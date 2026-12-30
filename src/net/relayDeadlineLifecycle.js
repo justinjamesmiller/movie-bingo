@@ -11,10 +11,7 @@ export class RelayDeadlineLifecycle {
     const recovery = client.state?.pendingBoardRecovery;
     if (!recovery) return;
     client._boardRecoveryTimer = setTimeout(
-      () => {
-        if (client._serverGameplayEnabled) client._dispatch({ t: 'settleClaim' });
-        else if (client._currentHostId() === client.myId) client._completeBoardRecovery();
-      },
+      () => client._dispatch({ t: 'settleClaim' }),
       Math.max(0, recovery.expiresAt - Date.now()),
     );
   }

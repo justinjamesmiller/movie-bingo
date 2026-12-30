@@ -32,6 +32,72 @@ describe('MovieIdentityModal', () => {
     expect(onConfirm).toHaveBeenCalledWith({ title: 'A private screening', poster: null });
   });
 
+  it('allows cancelling a Wikidata retry without losing the movie selection', async () => {
+    const onConfirm = vi.fn();
+    mocks.available.mockReturnValue(true);
+    mocks.searchMovies.mockResolvedValue([{ imdbID: 'tt1', title: 'Terrifier 3', year: '2024', poster: null }]);
+    mocks.getMovieDetails.mockResolvedValue({ title: 'Terrifier 3', genres: ['horror'], plot: 'Christmas Eve' });
+    mocks.getSuggestedSubgenres.mockImplementation((_id, _plot, options) => {
+      options.onRetry();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          'abort',
+          () => {
+            options.onFallback('cancelled');
+            resolve([{ genre: 'holiday', subgenre: 'christmas' }]);
+          },
+          { once: true },
+        );
+      });
+    });
+    render(<MovieIdentityModal currentMovie={null} onConfirm={onConfirm} onCancel={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Search IMDb'), { target: { value: 'Terrifier 3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Terrifier 3/ }));
+    expect(await screen.findByText(/Retrying sub-genre suggestions once/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel retry' }));
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Terrifier 3',
+          genres: ['horror', 'holiday'],
+        }),
+      ),
+    );
+  });
+
+  it('aborts a retry when dismissed and does not confirm the movie afterward', async () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    mocks.available.mockReturnValue(true);
+    mocks.searchMovies.mockResolvedValue([{ imdbID: 'tt1', title: 'Terrifier 3', year: '2024', poster: null }]);
+    mocks.getMovieDetails.mockResolvedValue({ title: 'Terrifier 3', genres: ['horror'], plot: 'Christmas Eve' });
+    let signal;
+    mocks.getSuggestedSubgenres.mockImplementation((_id, _plot, options) => {
+      signal = options.signal;
+      options.onRetry();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          'abort',
+          () => {
+            options.onFallback('cancelled');
+            resolve([{ genre: 'holiday', subgenre: 'christmas' }]);
+          },
+          { once: true },
+        );
+      });
+    });
+    render(<MovieIdentityModal currentMovie={null} onConfirm={onConfirm} onCancel={onCancel} />);
+    fireEvent.change(screen.getByLabelText('Search IMDb'), { target: { value: 'Terrifier 3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Terrifier 3/ }));
+    await screen.findByRole('button', { name: 'Cancel retry' });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+    expect(signal.aborted).toBe(true);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it('starts manual entry empty and disables confirmation until non-whitespace text is entered', () => {
     render(
       <MovieIdentityModal currentMovie={{ title: 'Previously picked movie' }} onConfirm={vi.fn()} onCancel={vi.fn()} />,
@@ -60,6 +126,7 @@ describe('MovieIdentityModal', () => {
     mocks.getSuggestedSubgenres.mockResolvedValue([
       { genre: 'drama', subgenre: 'family-drama' },
       { genre: 'horror', subgenre: 'slasher' },
+      { genre: 'holiday', subgenre: 'christmas' },
     ]);
     render(<MovieIdentityModal currentMovie={null} onConfirm={onConfirm} onCancel={vi.fn()} />);
 
@@ -74,11 +141,18 @@ describe('MovieIdentityModal', () => {
         year: '2024',
         type: 'series',
         poster: null,
-        genres: ['drama', 'tv'],
-        subgenreSelections: [{ genre: 'drama', subgenre: 'family-drama' }],
+        genres: ['drama', 'tv', 'holiday'],
+        subgenreSelections: [
+          { genre: 'drama', subgenre: 'family-drama' },
+          { genre: 'holiday', subgenre: 'christmas' },
+        ],
       }),
     );
-    expect(mocks.getSuggestedSubgenres).toHaveBeenCalledWith('tt1', 'A zombie outbreak reaches a city.');
+    expect(mocks.getSuggestedSubgenres).toHaveBeenCalledWith(
+      'tt1',
+      'A zombie outbreak reaches a city.',
+      expect.objectContaining({ signal: expect.any(AbortSignal), onRetry: expect.any(Function) }),
+    );
   });
 
   it.each([false, true])('shows saved IMDb details without a lookup (read-only: %s)', (readOnly) => {

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Your Movie Bingo sign-in link</title>
+  </head>
+  <body style="margin: 0; padding: 0; background-color: #f4f1ee; color: #201a1a">
+    <div style="display: none; max-height: 0; overflow: hidden; opacity: 0">
+      Your host account sign-in link is ready. Let the movie night begin.
+    </div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f4f1ee">
+      <tr>
+        <td align="center" style="padding: 32px 16px">
+          <table
+            role="presentation"
+            width="100%"
+            cellspacing="0"
+            cellpadding="0"
+            style="max-width: 560px; background-color: #ffffff"
+          >
+            <tr>
+              <td style="background-color: #261b1c; border-bottom: 4px solid #c79748; padding: 24px 32px">
+                <p
+                  style="
+                    margin: 0 0 8px;
+                    color: #e7c68c;
+                    font:
+                      700 11px/1.4 Arial,
+                      sans-serif;
+                    letter-spacing: 2px;
+                    text-transform: uppercase;
+                  "
+                >
+                  Movie night starts here
+                </p>
+                <p
+                  style="
+                    margin: 0;
+                    color: #ffffff;
+                    font:
+                      700 24px/1.2 Georgia,
+                      serif;
+                  "
+                >
+                  Movie Bingo
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding: 36px 32px 32px; font-family: Arial, sans-serif">
+                <p
+                  style="
+                    margin: 0 0 12px;
+                    color: #8f1e2b;
+                    font-size: 12px;
+                    font-weight: 700;
+                    letter-spacing: 1.5px;
+                    text-transform: uppercase;
+                  "
+                >
+                  Your host account
+                </p>
+                <h1
+                  style="
+                    margin: 0 0 18px;
+                    color: #201a1a;
+                    font:
+                      700 30px/1.2 Georgia,
+                      serif;
+                  "
+                >
+                  Your seat is ready.
+                </h1>
+                <p style="margin: 0 0 16px; color: #403737; font-size: 16px; line-height: 1.6">
+                  Use the button below to sign in to your Movie Bingo host account. If this is your first time, it will
+                  also confirm your email address.
+                </p>
+                <p style="margin: 0 0 28px; color: #403737; font-size: 16px; line-height: 1.6">
+                  Open this link in the same browser and profile where you requested it to reuse any host verification.
+                  On another browser or device, you may need to verify again before hosting. Then choose Your games to
+                  resume an unexpired game you hosted, or create a new one.
+                </p>
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin: 0 0 28px">
+                  <tr>
+                    <td bgcolor="#8f1e2b" style="border-radius: 6px">
+                      <a
+                        href="{{ .ConfirmationURL }}"
+                        style="
+                          display: inline-block;
+                          padding: 15px 24px;
+                          color: #ffffff;
+                          font:
+                            700 15px/1.2 Arial,
+                            sans-serif;
+                          text-decoration: none;
+                        "
+                        >Sign in to Movie Bingo</a
+                      >
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin: 0 0 8px; color: #6b6262; font-size: 13px; line-height: 1.5">
+                  Button not working? Copy and paste this link into your browser:
+                </p>
+                <p style="margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; word-break: break-all">
+                  <a href="{{ .ConfirmationURL }}" style="color: #8f1e2b">{{ .ConfirmationURL }}</a>
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td
+                style="
+                  border-top: 1px solid #e8dfdc;
+                  padding: 22px 32px;
+                  color: #6b6262;
+                  font:
+                    13px/1.6 Arial,
+                    sans-serif;
+                "
+              >
+                This link can be used once and will expire. If you didn't request it, you can safely ignore this email.
+                Please don't share the link with anyone.
+              </td>
+            </tr>
+          </table>
+          <p
+            style="
+              margin: 18px 0 0;
+              color: #6b6262;
+              font:
+                12px/1.5 Arial,
+                sans-serif;
+            "
+          >
+            Movie Bingo &middot; Every movie has its moments.
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

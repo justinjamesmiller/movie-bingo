@@ -12,6 +12,7 @@ const gameplayMigration = await readFile(resolve(directory, '202610080001_hostle
 const abuseMigration = await readFile(resolve(directory, '202610080002_relay_abuse_limits.sql'), 'utf8');
 const reliableMigration = await readFile(resolve(directory, '202610080003_reliable_game_actions.sql'), 'utf8');
 const noopMigration = await readFile(resolve(directory, '202610090001_noop_action_receipts.sql'), 'utf8');
+const accountMigration = await readFile(resolve(directory, '202612230001_host_accounts.sql'), 'utf8');
 const hostUser = '11111111-1111-4111-8111-111111111111';
 const guestUser = '22222222-2222-4222-8222-222222222222';
 const recoveringUser = '33333333-3333-4333-8333-333333333333';
@@ -100,6 +101,7 @@ beforeAll(async () => {
   await database.exec(abuseMigration);
   await database.exec(reliableMigration);
   await database.exec(noopMigration);
+  await database.exec(accountMigration);
   await database.query('insert into auth.users values ($1), ($2), ($3)', [hostUser, guestUser, recoveringUser]);
 });
 
@@ -114,6 +116,54 @@ beforeEach(async () => {
 });
 
 describe('transactional room state migration', () => {
+  it('atomically restores an account owner without a password or a disconnect wait, preserving the watch', async () => {
+    const state = roomState();
+    state.players.p1.connected = true;
+    state.players.p1.marked = [1, 2];
+    state.players.p1.wagered = [3];
+    state.gameOver = true;
+    await insertRoom({ state, oldHostSeen: false });
+    await database.query(
+      "update public.bingo_rooms set host_account_user_id=$1,host_account_player_id='p1',host_recovery_password_hash=null",
+      [hostUser],
+    );
+    const { rows } = await database.query("select public.recover_bingo_host('ABCD','p1',$1,'',null) as result", [
+      hostUser,
+    ]);
+    expect(rows[0].result).toMatchObject({
+      ok: true,
+      playerId: 'p1',
+      revision: 1,
+      state: { gameOver: true, players: { p1: { name: 'Host', marked: [1, 2], wagered: [3] } } },
+    });
+    expect((await storedRoom('ABCD')).host_account_user_id).toBe(hostUser);
+  });
+
+  it('rejects account recovery by another identity, seat, or password without changing the room', async () => {
+    await insertRoom();
+    await database.query("update public.bingo_rooms set host_account_user_id=$1,host_account_player_id='p1'", [
+      hostUser,
+    ]);
+    const before = await storedRoom('ABCD');
+    for (const [id, user, hash] of [
+      ['p1', guestUser, null],
+      ['p2', hostUser, null],
+      ['p1', hostUser, 'test-verifier'],
+    ]) {
+      const { rows } = await database.query("select public.recover_bingo_host('ABCD',$1,$2,'',$3) as result", [
+        id,
+        user,
+        hash,
+      ]);
+      expect(rows[0].result.error).toBe('account_required');
+      expect(await storedRoom('ABCD')).toEqual(before);
+    }
+    await database.query("update public.bingo_rooms set expires_at=now()-interval '1 second'");
+    const expired = await database.query("select public.recover_bingo_host('ABCD','p1',$1,'',null) as result", [
+      hostUser,
+    ]);
+    expect(expired.rows[0].result.error).toBe('not_recoverable');
+  });
   it('records a no-op action receipt without changing room revision and rejects stale no-ops', async () => {
     await insertRoom();
     const state = (await storedRoom('ABCD')).state;

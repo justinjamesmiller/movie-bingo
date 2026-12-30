@@ -28,6 +28,15 @@ describe('GameOverModal', () => {
               reasons: { 'Not clear enough': 2 },
               sceneContexts: [{ playerId: '1', timestamp: '12:34', note: 'Kitchen scene' }],
             },
+            {
+              id: 'custom-swap',
+              text: 'Accepted old trope',
+              replacementText: 'New couch trope',
+              kind: 'replace',
+              approved: false,
+              proposerIds: ['1'],
+              reasons: {},
+            },
           ],
         }}
       />,
@@ -37,6 +46,8 @@ describe('GameOverModal', () => {
     expect(screen.getAllByText(/2 lines completed at once/)).toHaveLength(1);
     expect(screen.getByText(/12:34.*Kitchen scene/)).toBeInTheDocument();
     expect(screen.getByText('Reasons: Not clear enough (2)')).toBeInTheDocument();
+    expect(screen.getByText(/Replacement rejected/)).toBeInTheDocument();
+    expect(screen.getByText('Proposed replacement: New couch trope (unmarked)')).toBeInTheDocument();
   });
 
   it('shows each player with their marked count, bingos, and wager hit rate', () => {

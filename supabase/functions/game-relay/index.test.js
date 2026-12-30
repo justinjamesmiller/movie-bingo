@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const service = vi.hoisted(() => ({
-  auth: { getUser: vi.fn() },
+  auth: { getUser: vi.fn(), getClaims: vi.fn() },
   rpc: vi.fn(),
   from: vi.fn(),
   channel: vi.fn(),
@@ -24,7 +24,21 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  service.auth.getUser.mockResolvedValue({ data: { user: { id: 'verified-user' } }, error: null });
+  service.auth.getUser.mockResolvedValue({
+    data: {
+      user: {
+        id: 'verified-user',
+        is_anonymous: false,
+        email: 'host@example.com',
+        email_confirmed_at: '2026-12-23T00:00:00Z',
+      },
+    },
+    error: null,
+  });
+  service.auth.getClaims.mockImplementation(async () => {
+    const { data, error } = await service.auth.getUser();
+    return data.user ? { data: { claims: { sub: data.user.id, role: 'authenticated' } }, error } : { data, error };
+  });
   service.rpc.mockResolvedValue({ data: { allowed: true }, error: null });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -81,7 +95,12 @@ function roomFixture({ host = false, status = 'active', expires = false, insertE
     let updating = false;
     const result = () => {
       if (updating) return { data: null, error: null };
-      if (table === 'bingo_rooms') return { data: room, error: null };
+      if (table === 'bingo_rooms')
+        return {
+          data:
+            !filters.host_account_user_id || filters.host_account_user_id === room.host_account_user_id ? room : null,
+          error: null,
+        };
       const matches =
         (!filters.user_id || filters.user_id === member.user_id) &&
         (!filters.player_id || filters.player_id === member.player_id);
@@ -117,10 +136,10 @@ function roomFixture({ host = false, status = 'active', expires = false, insertE
   });
   const send = vi.fn().mockResolvedValue('ok');
   service.channel.mockReturnValue({
-    subscribe(callback) {
-      queueMicrotask(() => callback('SUBSCRIBED'));
+    async httpSend(event, payload) {
+      await send({ event, payload });
+      return { success: true };
     },
-    send,
   });
   service.removeChannel.mockResolvedValue(undefined);
   return { room, member, send, updates, inserts, deletions };
@@ -135,6 +154,346 @@ function request(body, authorization = 'Bearer test-token', method = 'POST') {
 }
 
 describe('game-relay deployed entrypoint', () => {
+  it('enforces host CAPTCHA at creation and accepts the verified receipt without a second challenge', async () => {
+    const { room, inserts } = roomFixture({ host: true });
+    service.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'verified-user', role: 'authenticated', session_id: 'session-1' } },
+      error: null,
+    });
+    vi.spyOn(Deno.env, 'get').mockImplementation(
+      (name) =>
+        ({
+          HOST_CAPTCHA_ENABLED: 'true',
+          TURNSTILE_SECRET_KEY: 'test-secret',
+          HOST_CAPTCHA_SIGNING_SECRET: 'test-signing-secret-with-at-least-32-characters',
+          TURNSTILE_ALLOWED_HOSTNAMES: 'localhost',
+        })[name],
+    );
+    const provider = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, action: 'host', hostname: 'localhost' }),
+    });
+    const body = { operation: 'create', code: 'ABCD', playerId: 'p1', state: room.state };
+    expect((await handler(request(body))).status).toBe(428);
+    expect(inserts).toEqual([]);
+    const verification = await handler(request({ operation: 'verify-host', captchaToken: 'challenge' }));
+    expect(verification.status).toBe(200);
+    const { receipt } = await verification.json();
+    expect((await handler(request({ ...body, hostCaptchaReceipt: receipt }))).status).toBe(200);
+    expect(provider).toHaveBeenCalledOnce();
+  });
+
+  it('lets an active non-host recommend permanent tropes privately without changing or broadcasting the game', async () => {
+    const { room, updates, send } = roomFixture({ host: false });
+    service.auth.getUser.mockResolvedValue({
+      data: { user: { id: 'verified-user', is_anonymous: true } },
+      error: null,
+    });
+    const before = structuredClone(room.state);
+    vi.spyOn(Deno.env, 'get').mockImplementation((name) =>
+      name === 'DISCORD_ALERT_WEBHOOK_URL' ? 'https://discord.com/api/webhooks/test/token' : undefined,
+    );
+    const discordFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200 });
+    const response = await handler(
+      request({
+        operation: 'recommend-tropes',
+        code: 'ABCD',
+        playerId: 'p2',
+        text: 'These are horror tropes: weird sounds, missing people.',
+        email: 'reply@example.com',
+        submissionId: crypto.randomUUID(),
+        part: 1,
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ sent: true });
+    expect(discordFetch).toHaveBeenCalledOnce();
+    const payload = JSON.parse(discordFetch.mock.calls[0][1].body);
+    expect(payload.content).toContain('Player: Guest');
+    expect(payload.content).toContain('Reply email: reply@example.com');
+    expect(room.state).toEqual(before);
+    expect(updates).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 'pending', playerId: 'p2', expected: 403 },
+    { status: 'revoked', playerId: 'p2', expected: 403 },
+    { status: 'active', playerId: 'p1', expected: 403 },
+    { status: 'active', playerId: 'p2', expires: true, expected: 410 },
+  ])('rejects unavailable or other players’ seats before contacting Discord: %j', async (scenario) => {
+    roomFixture(scenario);
+    const discordFetch = vi.spyOn(globalThis, 'fetch');
+    const response = await handler(
+      request({
+        operation: 'recommend-tropes',
+        code: 'ABCD',
+        playerId: scenario.playerId,
+        text: 'New trope',
+        submissionId: crypto.randomUUID(),
+        part: 1,
+      }),
+    );
+    expect(response.status).toBe(scenario.expected);
+    expect(discordFetch).not.toHaveBeenCalled();
+  });
+
+  it('does not report success when Discord rejects a recommendation', async () => {
+    roomFixture();
+    vi.spyOn(Deno.env, 'get').mockImplementation((name) =>
+      name === 'DISCORD_ALERT_WEBHOOK_URL' ? 'https://discord.com/api/webhooks/test/token' : undefined,
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 500 });
+    const response = await handler(
+      request({
+        operation: 'recommend-tropes',
+        code: 'ABCD',
+        playerId: 'p2',
+        text: 'New trope',
+        submissionId: crypto.randomUUID(),
+        part: 1,
+      }),
+    );
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('could not accept') });
+  });
+
+  it('delivers a problem report with a verified name, or without one for a seat it cannot verify', async () => {
+    const { room, updates, send } = roomFixture({ host: false });
+    const before = structuredClone(room.state);
+    service.auth.getUser.mockResolvedValue({
+      data: { user: { id: 'verified-user', is_anonymous: true } },
+      error: null,
+    });
+    vi.spyOn(Deno.env, 'get').mockImplementation(
+      (name) =>
+        ({
+          DISCORD_ALERT_WEBHOOK_URL: 'https://discord.com/api/webhooks/test/token',
+          DISCORD_REPORT_THREAD_ID: '123456789012345678',
+        })[name],
+    );
+    const discordFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200 });
+    const report = { operation: 'report-problem', text: 'Stuck reconnecting', details: 'Online: yes ```' };
+
+    for (const body of [
+      { ...report, code: 'ABCD', playerId: 'p2' },
+      { ...report, code: 'ABCD', playerId: 'p1' },
+      report,
+    ]) {
+      const response = await handler(request(body));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ sent: true });
+    }
+
+    expect(discordFetch.mock.calls[0][0]).toContain('thread_id=123456789012345678');
+    const [verified, otherSeat, noSeat] = discordFetch.mock.calls.map((call) => JSON.parse(call[1].body));
+    expect(verified.content).toContain('Player: Guest | Game: ABCD');
+    expect(verified.embeds).toEqual([
+      { description: 'Stuck reconnecting' },
+      { description: "```\nOnline: yes '''\n```" },
+    ]);
+    expect(otherSeat.content).toContain('not in a verified game');
+    expect(otherSeat.content).not.toContain('Host');
+    expect(noSeat.content).toContain('not in a verified game');
+    expect(verified.allowed_mentions).toEqual({ parse: [] });
+    expect(room.state).toEqual(before);
+    expect(updates).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([429, 500])('does not report success when Discord rejects a report with status %i', async (status) => {
+    roomFixture();
+    vi.spyOn(Deno.env, 'get').mockImplementation((name) =>
+      name === 'DISCORD_ALERT_WEBHOOK_URL' ? 'https://discord.com/api/webhooks/test/token' : undefined,
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status });
+    const response = await handler(request({ operation: 'report-problem', text: 'Broken', details: '' }));
+    expect(response.status).toBe(status === 429 ? 429 : 502);
+  });
+
+  it('reports missing Discord configuration and uncertain delivery explicitly', async () => {
+    roomFixture();
+    const environment = vi.spyOn(Deno.env, 'get').mockReturnValue(undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const discordFetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Timed out'));
+    const report = { operation: 'report-problem', text: 'Broken', details: '' };
+    const unavailable = await handler(request(report));
+    expect(unavailable.status).toBe(503);
+    expect(discordFetch).not.toHaveBeenCalled();
+
+    environment.mockImplementation((name) =>
+      name === 'DISCORD_ALERT_WEBHOOK_URL' ? 'https://discord.com/api/webhooks/test/token' : undefined,
+    );
+    const uncertain = await handler(request(report));
+    expect(uncertain.status).toBe(502);
+    expect(await uncertain.json()).toMatchObject({ error: expect.stringContaining('duplicate may appear') });
+  });
+
+  it.each([
+    { insertErrors: {}, expectedStatus: 200, notifications: 1 },
+    { insertErrors: {}, expectedStatus: 200, notifications: 1, origin: 'http://localhost:5173' },
+    { insertErrors: {}, expectedStatus: 200, notifications: 1, pendingDelivery: true },
+    { insertErrors: { bingo_rooms: { code: '23505' } }, expectedStatus: 409, notifications: 0 },
+    { insertErrors: { bingo_room_members: { code: 'failed' } }, expectedStatus: 500, notifications: 0 },
+  ])('notifies Discord only after both creation inserts succeed: $expectedStatus', async (scenario) => {
+    const { room } = roomFixture(scenario);
+    vi.spyOn(Deno.env, 'get').mockImplementation(
+      (name) =>
+        ({
+          DISCORD_ALERT_WEBHOOK_URL: 'https://discord.com/api/webhooks/test/token',
+        })[name],
+    );
+    const discordFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 204 });
+    let finishDelivery;
+    const deliveryErrors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    if (scenario.pendingDelivery) {
+      discordFetch.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishDelivery = resolve;
+          }),
+      );
+    }
+    const creation = request({ operation: 'create', code: 'ABCD', playerId: 'p1', state: room.state });
+    creation.headers.set('origin', scenario.origin || 'https://example.com');
+    const response = await handler(creation);
+    expect(response.status).toBe(scenario.expectedStatus);
+    expect(discordFetch).toHaveBeenCalledTimes(scenario.notifications);
+    if (scenario.notifications) {
+      const payload = JSON.parse(discordFetch.mock.calls[0][1].body);
+      expect(payload.content).toContain('Host: Host');
+      expect(payload.content).toContain('Game code: ABCD');
+    }
+    if (scenario.pendingDelivery) {
+      finishDelivery({ ok: false, status: 503 });
+      await vi.waitFor(() =>
+        expect(deliveryErrors).toHaveBeenCalledWith(
+          JSON.stringify({ event: 'relay_discord_game_delivery_failed', status: 503 }),
+        ),
+      );
+    }
+  });
+
+  it.each([
+    { id: 'anon', is_anonymous: true },
+    { id: 'unverified', is_anonymous: false, email: 'host@example.com' },
+    { id: 'missing-email', is_anonymous: false, email_confirmed_at: '2026-12-23' },
+  ])('allows guest hosting without granting account ownership: $id', async (user) => {
+    const { room, inserts } = roomFixture();
+    service.auth.getUser.mockResolvedValue({ data: { user }, error: null });
+    const response = await handler(request({ operation: 'create', code: 'ABCD', playerId: 'p1', state: room.state }));
+    expect(response.status).toBe(200);
+    expect(inserts[0].values).toMatchObject({
+      host_account_user_id: null,
+      host_account_player_id: null,
+      host_recovery_password_hash: null,
+      state: { accountHosted: false },
+    });
+  });
+  it('keeps optional password recovery available for a guest-created game', async () => {
+    const { room, inserts } = roomFixture();
+    service.auth.getUser.mockResolvedValue({ data: { user: { id: 'guest-host', is_anonymous: true } }, error: null });
+    const response = await handler(
+      request({
+        operation: 'create',
+        code: 'ABCD',
+        playerId: 'p1',
+        state: room.state,
+        hostRecoveryPassword: 'guest-password',
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(inserts[0].values).toMatchObject({
+      host_account_user_id: null,
+      host_recovery_player_id: 'p1',
+      host_recovery_password_hash: expect.stringMatching(/^pbkdf2-sha256\$/),
+    });
+  });
+
+  it('keeps anonymous players able to join without an account', async () => {
+    roomFixture();
+    service.auth.getUser.mockResolvedValue({ data: { user: { id: 'player', is_anonymous: true } }, error: null });
+    expect((await handler(request({ operation: 'join', code: 'ABCD', newSeat: true }))).status).toBe(200);
+  });
+
+  it('lists only account-owned unexpired rooms with bounded pagination', async () => {
+    roomFixture();
+    const rooms = Array.from({ length: 11 }, (_, index) => ({
+      code: `AB${'ABCDEFGHJKLMN'[index]}D`,
+      state: { players: { p1: { name: 'Host' } }, hostIds: ['p1'], started: true, gameOver: false },
+      host_account_player_id: 'p1',
+      expires_at: '2026-12-24T00:00:00Z',
+    }));
+    const query = Object.assign(Promise.resolve({ data: rooms, error: null }), {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      gt: vi.fn(() => query),
+      order: vi.fn(() => query),
+      limit: vi.fn(() => query),
+    });
+    service.from.mockReturnValue(query);
+    const response = await handler(request({ operation: 'list-host-games', cursor: 'ABCD' }));
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result.games).toHaveLength(10);
+    expect(result.nextCursor).toBe(rooms[9].code);
+    expect(query.eq).toHaveBeenCalledWith('host_account_user_id', 'verified-user');
+    expect(query.gt).toHaveBeenCalledWith('expires_at', expect.any(String));
+    expect(query.gt).toHaveBeenCalledWith('code', 'ABCD');
+    expect(query.limit).toHaveBeenCalledWith(11);
+  });
+
+  it('restores an owned host seat through atomic account recovery, not a password', async () => {
+    const { room, send } = roomFixture({ host: true });
+    room.host_account_user_id = 'verified-user';
+    room.host_account_player_id = 'p1';
+    service.rpc.mockImplementation(async (name) => ({
+      data:
+        name === 'consume_bingo_relay_request' ? { allowed: true } : { playerId: 'p1', state: room.state, revision: 1 },
+      error: null,
+    }));
+    const response = await handler(request({ operation: 'resume-host-game', code: 'ABCD' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ playerId: 'p1', state: room.state });
+    expect(service.rpc).toHaveBeenCalledWith('recover_bingo_host', {
+      p_code: 'ABCD',
+      p_player_id: 'p1',
+      p_user_id: 'verified-user',
+      p_name: '',
+      p_expected_password_hash: null,
+    });
+    send.mockRejectedValueOnce(new Error('Realtime unavailable'));
+    const pendingDelivery = await handler(request({ operation: 'resume-host-game', code: 'ABCD' }));
+    expect(pendingDelivery.status).toBe(200);
+    expect(await pendingDelivery.json()).toMatchObject({ playerId: 'p1', state: room.state });
+    expect(console.warn).toHaveBeenCalledWith(
+      JSON.stringify({ event: 'relay_delivery_pending', operation: 'resume-host-game', status: 200 }),
+    );
+    service.auth.getUser.mockResolvedValue({
+      data: {
+        user: {
+          id: 'another-account',
+          is_anonymous: false,
+          email: 'other@example.com',
+          email_confirmed_at: '2026-12-23',
+        },
+      },
+      error: null,
+    });
+    expect((await handler(request({ operation: 'resume-host-game', code: 'ABCD' }))).status).toBe(404);
+  });
+
+  it('does not let account-hosted games add a password recovery bypass', async () => {
+    const { room, updates } = roomFixture({ host: true });
+    room.host_account_player_id = 'p1';
+    const response = await handler(
+      request({ operation: 'set-host-recovery-password', code: 'ABCD', playerId: 'p1', password: 'test-password' }),
+    );
+    expect(response.status).toBe(400);
+    expect(updates).toEqual([]);
+  });
   it('creates a room and registers its host using the verified identity', async () => {
     const { room, inserts } = roomFixture({ host: true });
     const sessionExpiresAt = Date.now() + 120_000;
@@ -156,6 +515,8 @@ describe('game-relay deployed entrypoint', () => {
           state: expect.objectContaining({ serverRevision: 0 }),
           expires_at: new Date(sessionExpiresAt).toISOString(),
           host_recovery_password_hash: null,
+          host_account_user_id: 'verified-user',
+          host_account_player_id: 'p1',
         }),
       },
       {
@@ -568,6 +929,25 @@ describe('game-relay deployed entrypoint', () => {
     expect((await handler(request({ operation: 'join', code: 'ABCD' }))).status).toBe(401);
     expect(service.rpc).not.toHaveBeenCalled();
     expect(service.from).not.toHaveBeenCalled();
+  });
+
+  it('trusts signed claims for in-game traffic but confirms other operations with the auth server', async () => {
+    service.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'verified-user', role: 'authenticated' } },
+      error: null,
+    });
+    service.auth.getUser.mockResolvedValue({ data: { user: null }, error: { message: 'Session revoked' } });
+    roomFixture();
+    const heartbeat = await handler(request({ operation: 'heartbeat', code: 'ABCD', playerId: 'p2' }));
+    expect(heartbeat.status).not.toBe(401);
+    expect(service.auth.getUser).not.toHaveBeenCalled();
+    expect((await handler(request({ operation: 'join', code: 'ABCD' }))).status).toBe(401);
+  });
+
+  it('rejects validly signed tokens that do not belong to a signed-in user', async () => {
+    service.auth.getClaims.mockResolvedValue({ data: { claims: { role: 'anon' } }, error: null });
+    expect((await handler(request({ operation: 'heartbeat', code: 'ABCD', playerId: 'p2' }))).status).toBe(401);
+    expect(service.rpc).not.toHaveBeenCalled();
   });
 
   it('uses the verified identity for limits and stops exhausted budgets before room work', async () => {

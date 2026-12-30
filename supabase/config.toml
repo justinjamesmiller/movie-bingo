@@ -1,8 +1,24 @@
 [functions.game-relay]
 verify_jwt = true
 entrypoint = "./functions/game-relay/index.js"
-import_map = "./functions/game-relay/import_map.json"
 
 [functions.movie-lookup]
 verify_jwt = true
 entrypoint = "./functions/movie-lookup/index.js"
+
+[auth]
+enable_anonymous_sign_ins = true
+site_url = "http://127.0.0.1:5173"
+additional_redirect_urls = ["http://localhost:5173"]
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+
+[auth.email.template.confirmation]
+subject = "Your Movie Bingo sign-in link"
+content_path = "./supabase/templates/host-sign-in.html"
+
+[auth.email.template.magic_link]
+subject = "Your Movie Bingo sign-in link"
+content_path = "./supabase/templates/host-sign-in.html"

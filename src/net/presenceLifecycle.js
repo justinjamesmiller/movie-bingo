@@ -45,8 +45,6 @@ export class PresenceLifecycle {
     if (!player || player.connected) return;
     player.connected = true;
     client._emitState();
-    if (!client._serverGameplayEnabled && client._currentHostId() === client.myId)
-      client._send({ t: 'state', state: client.state });
   }
 
   markDisconnected(peerId) {
@@ -62,7 +60,6 @@ export class PresenceLifecycle {
       client.onEvent({ type: 'promotedToHost' });
     }
     client._emitState();
-    if (!client._serverGameplayEnabled && nowHost === client.myId) client._send({ t: 'state', state: client.state });
   }
 
   onPromotedToHost() {
@@ -79,15 +76,7 @@ export class PresenceLifecycle {
     if (!me || me.connected) return;
     me.connected = true;
     client._emitState();
-    if (client._serverGameplayEnabled) {
-      client._announceSelf();
-      return;
-    }
-    if (client._authorityId(client.myId)) {
-      client._send({ t: 'rejoin', from: client.myId, name: me.name });
-    } else if (client.isHost()) {
-      client._send({ t: 'state', state: client.state });
-    }
+    client._announceSelf();
   }
 
   clearPendingDisconnects() {

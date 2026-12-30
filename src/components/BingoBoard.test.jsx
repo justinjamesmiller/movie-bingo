@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BingoBoard from './BingoBoard.jsx';
 import { CENTER_INDEX, FREE_SPACE_TEXT } from '../data/tropes.js';
+import * as playerNames from '../utils/playerName.js';
 
 function makeBoard(overrides = {}) {
   const board = Array.from({ length: 25 }, (_, i) => `Trope ${i}`);
@@ -18,6 +19,48 @@ function makeBoard(overrides = {}) {
 }
 
 describe('BingoBoard', () => {
+  it('does not recompute caller labels on unchanged spaces when another space is accepted', () => {
+    const formatName = vi.spyOn(playerNames, 'formatPlayerName');
+    try {
+      const props = makeBoard({
+        callersByText: { 'Trope 3': [{ id: 'bob', name: 'Bob', avatar: '🍿' }] },
+      });
+      const { rerender } = render(<BingoBoard {...props} />);
+      const calls = formatName.mock.calls.length;
+      expect(calls).toBeGreaterThan(0);
+      rerender(<BingoBoard {...props} marked={[4]} />);
+      expect(screen.getByText('Trope 4')).toHaveClass('marked', 'flash');
+      expect(formatName).toHaveBeenCalledTimes(calls);
+    } finally {
+      formatName.mockRestore();
+    }
+  });
+
+  it('uses the latest click handler after a cell is memoized without changing its visual state', () => {
+    const props = makeBoard();
+    const { rerender } = render(<BingoBoard {...props} />);
+    const onCellClick = vi.fn();
+    rerender(<BingoBoard {...props} onCellClick={onCellClick} />);
+    const cell = screen.getByRole('button', { name: 'Board space: Trope 3' });
+    fireEvent.click(cell);
+    fireEvent.keyDown(cell, { key: 'Enter' });
+    expect(onCellClick).toHaveBeenCalledTimes(2);
+    expect(onCellClick).toHaveBeenCalledWith(3);
+    expect(props.onCellClick).not.toHaveBeenCalled();
+  });
+
+  it('preserves visual states but cannot activate a read-only board by mouse or keyboard', () => {
+    const props = makeBoard({ marked: [0], wagered: [0], calledIndexes: [1], readOnly: true });
+    render(<BingoBoard {...props} />);
+    const cell = screen.getByRole('group', { name: 'Board space: Trope 0, accepted, wagered' });
+    expect(cell).toHaveClass('marked', 'wagered');
+    expect(cell).not.toHaveAttribute('tabindex');
+    fireEvent.click(cell);
+    fireEvent.keyDown(cell, { key: 'Enter' });
+    expect(props.onCellClick).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /Board space/ })).toBeNull();
+  });
+
   it('supports keyboard activation and readable non-color state cues', () => {
     const props = makeBoard({
       marked: [4],

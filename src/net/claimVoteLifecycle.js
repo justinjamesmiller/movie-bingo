@@ -15,7 +15,10 @@ export class ClaimVoteLifecycle {
       )
         return true;
       pendingClaim.votes[playerId] = !!action.agree;
-      if (!action.agree && this.context.isValidDisagreeRationale(pendingClaim.kind, action.rationale)) {
+      if (
+        !action.agree &&
+        this.context.isValidDisagreeRationale(pendingClaim.kind, action.rationale, pendingClaim.poolOnly)
+      ) {
         pendingClaim.disagreeRationaleCounts ||= {};
         pendingClaim.disagreeRationaleCounts[action.rationale] =
           (pendingClaim.disagreeRationaleCounts[action.rationale] || 0) + 1;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { isMovieLookupAvailable, searchMovies, getMovieDetails } from '../net/movieLookup.js';
-import { getSuggestedSubgenres } from '../net/wikidataLookup.js';
-import { SUBGENRES_BY_GENRE } from '../data/tropes.js';
+import { useSubgenreSuggestions } from '../hooks/useSubgenreSuggestions.js';
+import { SUBGENRES_BY_GENRE } from '../data/tropeSettings.js';
 import ErrorModal from './ErrorModal.jsx';
 
 export default function MovieLookup({ onFound, onMovieSelected, allowManualTitle = false }) {
@@ -14,11 +14,13 @@ export default function MovieLookup({ onFound, onMovieSelected, allowManualTitle
   const [selected, setSelected] = useState(null);
   const [suggestedSubgenres, setSuggestedSubgenres] = useState([]);
   const [error, setError] = useState('');
+  const suggestions = useSubgenreSuggestions();
 
   const lookupAvailable = isMovieLookupAvailable();
   if (!lookupAvailable && !allowManualTitle) return null;
 
   async function handleSearch() {
+    suggestions.stop();
     setError('');
     setResults(null);
     setSelected(null);
@@ -41,14 +43,17 @@ export default function MovieLookup({ onFound, onMovieSelected, allowManualTitle
     try {
       const details = await getMovieDetails(imdbID);
       const { plot, ...movieDetails } = details;
-      const subgenres = (await getSuggestedSubgenres(imdbID, plot)).filter((s) => details.genres.includes(s.genre));
-      setSelected(movieDetails);
+      const found = await suggestions.lookup(imdbID, plot);
+      if (!found) return;
+      const subgenres = found.filter((s) => s.genre === 'holiday' || details.genres.includes(s.genre));
+      const genres = [...new Set([...details.genres, ...subgenres.map((selection) => selection.genre)])];
+      setSelected({ ...movieDetails, genres });
       setSelectedManualTitle('');
       setManualTitle('');
       setSuggestedSubgenres(subgenres);
       setResults(null);
-      onFound(details.genres, subgenres);
-      onMovieSelected?.({ ...movieDetails, imdbID, subgenreSelections: subgenres });
+      onFound(genres, subgenres);
+      onMovieSelected?.({ ...movieDetails, genres, imdbID, subgenreSelections: subgenres });
     } catch (err) {
       setError(err.message || 'Could not load that title.');
     } finally {
@@ -57,6 +62,7 @@ export default function MovieLookup({ onFound, onMovieSelected, allowManualTitle
   }
 
   function handleSearchAgain() {
+    suggestions.stop();
     setSelected(null);
     setSuggestedSubgenres([]);
     setResults(null);
@@ -120,6 +126,16 @@ export default function MovieLookup({ onFound, onMovieSelected, allowManualTitle
           <span>{busyMessage}</span>
         </div>
       )}
+      {suggestions.message && (
+        <div role="status" aria-live="polite">
+          <p className="hint">{suggestions.message}</p>
+          {suggestions.retrying && (
+            <button type="button" className="btn" onClick={suggestions.cancel}>
+              Cancel retry
+            </button>
+          )}
+        </div>
+      )}
       <ErrorModal message={error} onClose={() => setError('')} />
 
       {results && (
@@ -161,7 +177,7 @@ export default function MovieLookup({ onFound, onMovieSelected, allowManualTitle
               {suggestedSubgenres.length > 0 ? (
                 <>
                   {' '}
-                  Sub-genres suggested via Wikidata:{' '}
+                  Suggested sub-genres:{' '}
                   {suggestedSubgenres
                     .map(
                       (s) =>

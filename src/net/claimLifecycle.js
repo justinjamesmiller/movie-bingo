@@ -22,6 +22,8 @@ const ACTIONS_BLOCKED_DURING_RECOVERY = new Set([
   'resignHost',
   'proposeProfileChange',
   'restoreDisconnectedBoard',
+  'updateRules',
+  'setTeam',
 ]);
 
 export class ClaimLifecycle {
@@ -51,6 +53,7 @@ export class ClaimLifecycle {
     this.resolutionLifecycle = new ClaimResolutionLifecycle({
       ...context,
       beginReplacement: (pendingClaim, approvedByText) => this.beginReplacement(pendingClaim, approvedByText),
+      applyReplacement: (replacement, newText) => this.applyReplacement(replacement, newText),
       finishCall: (playerId, status) => this.finishCall(playerId, status),
       drainQueue: () => this.drainQueue(),
     });

@@ -11,7 +11,7 @@ const rooms = new Map();
 const members = new Map();
 let nextUserId = 0;
 let nextPlayerId = 0;
-let serverGameplayEnabled = true;
+const accounts = new Map();
 
 function memberKey(code, playerId) {
   return `${code}:${playerId}`;
@@ -38,11 +38,7 @@ export function resetFakeSupabase() {
   members.clear();
   nextUserId = 0;
   nextPlayerId = 0;
-  serverGameplayEnabled = true;
-}
-
-export function setFakeServerGameplayEnabled(enabled) {
-  serverGameplayEnabled = enabled;
+  accounts.clear();
 }
 
 export function setFakePlayerLastSeen(code, playerId, timestamp) {
@@ -130,8 +126,34 @@ class FakeChannel {
 
 export function createClient() {
   const identity = { user: null };
+  const authListeners = new Set();
+  function authChanged(event) {
+    for (const callback of authListeners) callback(event, identity.user ? { user: identity.user } : null);
+  }
   return {
     auth: {
+      onAuthStateChange(callback) {
+        authListeners.add(callback);
+        return { data: { subscription: { unsubscribe: () => authListeners.delete(callback) } } };
+      },
+      async signInWithOtp({ email }) {
+        if (email === 'mail-offline@example.com')
+          return { data: {}, error: { message: 'Email delivery is unavailable.' } };
+        if (!accounts.has(email)) accounts.set(email, `user-${++nextUserId}`);
+        identity.user = {
+          id: accounts.get(email),
+          email,
+          email_confirmed_at: new Date().toISOString(),
+          is_anonymous: false,
+        };
+        authChanged('SIGNED_IN');
+        return { data: { user: identity.user, session: { user: identity.user } }, error: null };
+      },
+      async signOut() {
+        identity.user = null;
+        authChanged('SIGNED_OUT');
+        return { error: null };
+      },
       currentUserId() {
         return identity.user?.id;
       },
@@ -142,20 +164,67 @@ export function createClient() {
         return { data: { session: identity.user ? { user: identity.user } : null }, error: null };
       },
       async signInAnonymously() {
-        identity.user = { id: `user-${++nextUserId}` };
+        identity.user = { id: `user-${++nextUserId}`, is_anonymous: true };
+        authChanged('SIGNED_IN');
         return { data: { user: identity.user }, error: null };
       },
     },
     functions: {
-      async invoke(name, options) {
-        const result = await this._invoke(name, options);
-        if (serverGameplayEnabled && result.data) result.data.gameplayMode = 'server';
-        return result;
-      },
-      async _invoke(_name, { body }) {
+      async invoke(_name, { body }) {
         const userId = identity.user?.id;
         if (!userId) return { data: null, error: new Error('Auth session required.') };
         const { operation, code, playerId } = body;
+        if (operation === 'verify-host')
+          return { data: { required: false, receipt: null, expiresAt: null }, error: null };
+        if (operation === 'recommend-tropes') {
+          const member = findMember(code, userId, playerId);
+          const room = rooms.get(code);
+          if (!member || member.status !== 'active' || !room?.state.players[playerId])
+            return { data: { error: 'Active game membership is required.' }, error: null };
+          return { data: { sent: true }, error: null };
+        }
+        if (operation === 'report-problem') return { data: { sent: true }, error: null };
+        if (operation === 'list-host-games') {
+          if (identity.user.is_anonymous !== false)
+            return { data: { error: 'Sign in to view your hosted games.' }, error: null };
+          const owned = [...rooms.entries()]
+            .filter(
+              ([key, room]) =>
+                room.hostAccountUserId === userId &&
+                (!body.cursor || key > body.cursor) &&
+                room.state.sessionExpiresAt > Date.now(),
+            )
+            .sort(([a], [b]) => a.localeCompare(b));
+          const games = owned.slice(0, 10).map(([key, room]) => ({
+            code: key,
+            name: room.state.players[room.hostAccountPlayerId]?.name || 'Host',
+            movie: room.state.movie?.title || null,
+            expiresAt: new Date(room.state.sessionExpiresAt).toISOString(),
+            started: room.state.started,
+            gameOver: room.state.gameOver,
+          }));
+          return { data: { games, nextCursor: owned.length > 10 ? games.at(-1).code : null }, error: null };
+        }
+        if (operation === 'resume-host-game') {
+          const room = rooms.get(code);
+          const id = room?.hostAccountPlayerId;
+          const member = id && findMember(code, userId, id);
+          if (
+            !room ||
+            room.hostAccountUserId !== userId ||
+            !member?.isHost ||
+            member.status === 'revoked' ||
+            !room.state.hostIds.includes(id) ||
+            room.state.sessionExpiresAt <= Date.now()
+          )
+            return { data: { error: 'No hosted game was found for this account.' }, error: null };
+          room.state.players[id].connected = true;
+          room.state.serverRevision = ++room.revision;
+          room.state.rev += 1;
+          room.hostSeenAt = Date.now();
+          deliver(`bingo-${code}`, { t: 'state', state: room.state, sender: 'pserver' }, null);
+          return { data: { playerId: id, state: structuredClone(room.state), revision: room.revision }, error: null };
+        }
         if (operation === 'create') {
           if (rooms.has(code)) return { data: { error: 'Code already exists.' }, error: null };
           if (
@@ -166,6 +235,8 @@ export function createClient() {
             return { data: { error: 'Use a host recovery password between 2 and 128 characters.' }, error: null };
           }
           const state = structuredClone(body.state);
+          const accountHosted = identity.user.is_anonymous === false;
+          if (accountHosted) state.accountHosted = true;
           state.serverRevision = 0;
           rooms.set(code, {
             state,
@@ -174,6 +245,8 @@ export function createClient() {
             hostRecoveryPlayerId: body.hostRecoveryPassword ? playerId : null,
             hostRecoveryPassword: body.hostRecoveryPassword || null,
             recoveryAttempts: 0,
+            hostAccountUserId: accountHosted ? userId : null,
+            hostAccountPlayerId: accountHosted ? playerId : null,
           });
           members.set(memberKey(code, playerId), {
             roomCode: code,
@@ -183,7 +256,7 @@ export function createClient() {
             status: 'active',
             lastSeenAt: Date.now(),
           });
-          return { data: { playerId, revision: 0 }, error: null };
+          return { data: { playerId, revision: 0, ...(accountHosted ? { state } : {}) }, error: null };
         }
         if (operation === 'set-host-recovery-password') {
           const room = rooms.get(code);
@@ -332,7 +405,7 @@ export function createClient() {
           member.lastSeenAt = Date.now();
           const room = rooms.get(code);
           if (room && member.isHost) room.hostSeenAt = Date.now();
-          const presenceChanged = serverGameplayEnabled && room?.state.players[playerId]?.connected === false;
+          const presenceChanged = room?.state.players[playerId]?.connected === false;
           if (presenceChanged) room.state.players[playerId].connected = true;
           if (
             presenceChanged ||
@@ -388,7 +461,7 @@ export function createClient() {
               return { data: { error: 'Host authorization required.' }, error: null };
             }
             const { applyServerGameAction } = await import('../net/relay.js');
-            if (serverGameplayEnabled && SERVER_GAMEPLAY_ACTIONS.has(message.action?.t)) {
+            if (SERVER_GAMEPLAY_ACTIONS.has(message.action?.t)) {
               if (member.status !== 'active') return { data: { error: 'Active membership required.' }, error: null };
               member.lastSeenAt = Date.now();
               const snapshot = structuredClone(room.state);

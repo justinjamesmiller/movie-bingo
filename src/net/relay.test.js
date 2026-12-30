@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetFakeSupabase, setFakePlayerLastSeen, setFakeServerGameplayEnabled } from '../test/fakeSupabase.js';
+import { resetFakeSupabase, setFakePlayerLastSeen } from '../test/fakeSupabase.js';
 import { getPlayerAwards, getPlayerSuperlatives, getSuperlativeMetrics } from '../utils/superlatives.js';
+import { validateRelayPayload } from '../../supabase/functions/game-relay/payload.js';
+import { getCompletedLines } from '../utils/bingoLines.js';
 
 vi.mock('@supabase/supabase-js', async () => {
   const fake = await import('../test/fakeSupabase.js');
@@ -65,6 +67,536 @@ function makeTrackedClient() {
 }
 
 describe('GameClient', () => {
+  it('applies lobby rules immediately and puts mid-game rule changes to a vote', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await host.client.updateRules({
+        winPatterns: ['lines'],
+        teams: { mode: 'combined', assignment: 'random', count: 2 },
+      });
+      await flush();
+      expect(guest.state.teams).toMatchObject({ mode: 'combined' });
+      expect(guest.state.players[host.myId].team).not.toBe(guest.state.players[guest.myId].team);
+      await guest.client.setTeam(guest.myId, host.state.players[host.myId].team);
+      await flush();
+      expect(host.state.players[guest.myId].team).toBe(host.state.players[host.myId].team);
+
+      await host.client.startGame();
+      await flush();
+      await host.client.updateRules({
+        winPatterns: ['lines', 'corners'],
+        teams: { mode: 'shared', assignment: 'random', count: 2 },
+      });
+      await flush();
+      expect(guest.state.pendingClaim).toMatchObject({ kind: 'rules' });
+      expect(guest.state.winPatterns).toEqual(['lines']);
+      await guest.client.vote(guest.state.pendingClaim.claimId, true);
+      await flush();
+      expect(guest.state.winPatterns).toEqual(['lines', 'corners']);
+      expect(guest.state.teams.mode).toBe('shared');
+      const hostSeat = guest.state.players[host.myId];
+      const guestSeat = guest.state.players[guest.myId];
+      if (hostSeat.team === guestSeat.team) expect(guestSeat.board).toEqual(hostSeat.board);
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('votes on an in-game unmarked addition without changing boards, marks or calls', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await host.client.startGame();
+      await flush();
+      const before = structuredClone(host.state);
+      await guest.client.proposeCustomTrope(
+        'Unmarked candidate',
+        { note: 'Ignored for pool additions' },
+        undefined,
+        true,
+      );
+      await flush();
+      expect(host.state.pendingClaim).toMatchObject({ poolOnly: true, sceneContexts: [] });
+      await host.client.vote(host.state.pendingClaim.claimId, false, 'Too vague');
+      await flush();
+      expect(host.state.tropePool).not.toContain('Unmarked candidate');
+      expect(host.state.claimHistory.at(-1)).toMatchObject({
+        poolOnly: true,
+        approved: false,
+        reasons: { 'Too vague': 1 },
+      });
+
+      await guest.client.proposeCustomTrope('Unmarked addition', undefined, undefined, true);
+      await flush();
+      await host.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      for (const viewer of [host, guest]) {
+        expect(viewer.state.tropePool).toContain('Unmarked addition');
+        expect(viewer.state.acceptedTropes).not.toContain('Unmarked addition');
+        expect(viewer.state.calls).toEqual(before.calls);
+        for (const id of Object.keys(before.players)) {
+          expect(viewer.state.players[id].board).toEqual(before.players[id].board);
+          expect(viewer.state.players[id].marked).toEqual(before.players[id].marked);
+        }
+        expect(viewer.state.claimHistory.at(-1)).toMatchObject({ poolOnly: true, approved: true });
+      }
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('adds an in-game solo trope unmarked immediately', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await host.client.startGame();
+      await flush();
+      await host.client.proposeCustomTrope('Solo unmarked addition', undefined, undefined, true);
+      await flush();
+      expect(host.state.pendingClaim).toBeNull();
+      expect(host.state.tropePool).toContain('Solo unmarked addition');
+      expect(host.state.acceptedTropes).not.toContain('Solo unmarked addition');
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('votes on lobby additions without marking them, even if the host starts during voting', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      const boards = Object.fromEntries(
+        Object.entries(host.state.players).map(([id, player]) => [id, [...player.board]]),
+      );
+      await guest.client.proposeCustomTrope('A new lobby trope', undefined, undefined, true);
+      await flush();
+      expect(host.state.pendingClaim).toMatchObject({ text: 'A new lobby trope', custom: true, poolOnly: true });
+      expect(host.state.tropePool).not.toContain('A new lobby trope');
+      await host.client.startGame();
+      await flush();
+      expect(host.state.started).toBe(true);
+      await host.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      for (const viewer of [host, guest]) {
+        expect(viewer.state.tropePool).toContain('A new lobby trope');
+        expect(viewer.state.acceptedTropes).not.toContain('A new lobby trope');
+        for (const [id, board] of Object.entries(boards)) {
+          expect(viewer.state.players[id].board).toEqual(board);
+          expect(viewer.state.players[id].marked).toEqual([]);
+        }
+      }
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('votes on a lobby swap across boards and clears affected wagers', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      const target = host.state.players[guest.myId].board.find(
+        (text) => !host.state.players[host.myId].board.includes(text),
+      );
+      expect(target).toBeDefined();
+      const index = guest.state.players[guest.myId].board.indexOf(target);
+      await guest.client.setWager([index]);
+      await flush();
+      const poolSize = host.state.tropePool.length;
+      await host.client.proposeCustomTrope('A lobby replacement', undefined, target, true);
+      await flush();
+      expect(guest.state.pendingClaim).toMatchObject({ kind: 'replace', replacementText: 'A lobby replacement' });
+      expect(guest.state.players[guest.myId].board[index]).toBe(target);
+      await guest.client.vote(guest.state.pendingClaim.claimId, true);
+      await flush();
+      for (const viewer of [host, guest]) {
+        expect(viewer.state.tropePool).toHaveLength(poolSize);
+        expect(viewer.state.tropePool).not.toContain(target);
+        expect(viewer.state.players[guest.myId].board[index]).toBe('A lobby replacement');
+        expect(viewer.state.players[guest.myId].wagered).not.toContain(index);
+        expect(viewer.state.players[guest.myId].marked).not.toContain(index);
+        expect(viewer.state.acceptedTropes).not.toContain('A lobby replacement');
+      }
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('does not add a declined lobby trope', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      await guest.client.proposeCustomTrope('Declined lobby trope', undefined, undefined, true);
+      await flush();
+      await host.client.vote(host.state.pendingClaim.claimId, false);
+      await flush();
+      expect(host.state.tropePool).not.toContain('Declined lobby trope');
+      expect(guest.state.claimHistory.at(-1)).toMatchObject({ text: 'Declined lobby trope', approved: false });
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('adds a solo lobby trope unmarked without a vote', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await flush();
+      await host.client.proposeCustomTrope('Solo lobby trope', undefined, undefined, true);
+      await flush();
+      expect(host.state.pendingClaim).toBeNull();
+      expect(host.state.tropePool).toContain('Solo lobby trope');
+      expect(host.state.acceptedTropes).not.toContain('Solo lobby trope');
+      expect(host.state.players[host.myId].marked).toEqual([]);
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('explicitly rejects a lobby addition that another player has already added', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      const state = structuredClone(host.state);
+      const result = applyServerGameAction(state, host.myId, {
+        t: 'proposeCustom',
+        text: state.tropePool[0],
+        poolOnly: true,
+      });
+      expect(result.state).toEqual(state);
+      expect(result.messages).toContainEqual(
+        expect.objectContaining({ t: 'proposalRejected', to: host.myId, message: expect.stringContaining('already') }),
+      );
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('sends permanent recommendations without modifying game state and requires confirmed delivery', async () => {
+    const host = makeTrackedClient();
+    try {
+      await expect(host.client.recommendPermanentTropes('New trope', '', crypto.randomUUID(), 1)).rejects.toThrow(
+        'Join a game',
+      );
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      await flush();
+      const before = structuredClone(host.state);
+      const submissionId = crypto.randomUUID();
+      const request = vi.spyOn(host.client, '_relayRequest');
+      await host.client.recommendPermanentTropes('New trope (horror): explanation and example.', '', submissionId, 1);
+      expect(request).toHaveBeenCalledWith('recommend-tropes', {
+        code,
+        playerId: host.myId,
+        text: 'New trope (horror): explanation and example.',
+        submissionId,
+        part: 1,
+      });
+      expect(host.state).toEqual(before);
+      request.mockResolvedValueOnce({ sent: false });
+      await expect(
+        host.client.recommendPermanentTropes('Another trope', 'reply@example.com', submissionId, 2),
+      ).rejects.toThrow('Could not confirm delivery');
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('restores an account host on another client without a password and validates the recovered seat', async () => {
+    const host = makeTrackedClient();
+    const returning = makeTrackedClient();
+    try {
+      await host.client.supabase.auth.signInWithOtp({ email: 'host@example.com' });
+      const code = await host.client.hostGame('Account host', ['horror'], [], false, {}, 25);
+      await flush();
+      const board = [...host.state.players[host.myId].board];
+      await returning.client.supabase.auth.signInWithOtp({ email: 'host@example.com' });
+      await returning.client.resumeHostedGame(code);
+      await flush();
+      expect(returning.myId).toBe(host.myId);
+      expect(returning.state.accountHosted).toBe(true);
+      expect(returning.state.players[returning.myId].board).toEqual(board);
+      expect(GameClient.getSavedSession()).toMatchObject({ code, myId: host.myId });
+      const request = vi.spyOn(returning.client, '_relayRequest');
+      for (const response of [
+        {},
+        { state: { ...returning.state, code: 'BCDE' }, playerId: host.myId },
+        { state: returning.state, playerId: 'pmissing' },
+      ]) {
+        request.mockResolvedValueOnce(response);
+        await expect(returning.client.resumeHostedGame(code)).rejects.toThrow('Could not restore your host seat');
+      }
+    } finally {
+      host.client.destroy();
+      returning.client.destroy();
+    }
+  });
+
+  it('replaces an accepted trope absent from the proposer board, unmarked, after majority approval', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      const originalBoard = [...host.state.players[host.myId].board];
+      const target = host.state.players[guest.myId].board.find((text) => !originalBoard.includes(text));
+      expect(target).toBeDefined();
+      const index = guest.state.players[guest.myId].board.indexOf(target);
+      await guest.client.setWager([index]);
+      await host.client.startGame();
+      await flush();
+      await guest.client.toggleCall(target);
+      await guest.client.claim(index);
+      await flush();
+      await host.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      expect(guest.state.acceptedTropes).toContain(target);
+      expect(guest.state.players[guest.myId].marked).toContain(index);
+      expect(host.state.acceptedCalls[target]).toEqual([expect.objectContaining({ id: guest.myId })]);
+      const oldPool = [...host.state.tropePool];
+      const replacementText = 'A custom couch scene';
+      await host.client.proposeCustomTrope(replacementText, { note: 'After intermission' }, target);
+      await flush();
+      expect(host.state.pendingClaim).toMatchObject({ text: target, kind: 'replace', custom: true, replacementText });
+      expect(host.state.tropePool).toEqual(oldPool);
+      expect(host.state.players[guest.myId].board[index]).toBe(target);
+      await guest.client.vote(guest.state.pendingClaim.claimId, true);
+      await flush();
+      for (const viewer of [host, guest]) {
+        expect(viewer.state.tropePool).toEqual(oldPool.map((text) => (text === target ? replacementText : text)));
+        expect(viewer.state.acceptedTropes).not.toContain(target);
+        expect(viewer.state.acceptedTropes).not.toContain(replacementText);
+        expect(viewer.state.players[guest.myId].board[index]).toBe(replacementText);
+        expect(viewer.state.players[guest.myId].marked).not.toContain(index);
+        expect(viewer.state.players[guest.myId].wagered).toEqual([]);
+        expect(viewer.state.players[host.myId].board).toEqual(originalBoard);
+        expect(viewer.state.acceptedCalls[target]).toBeUndefined();
+        expect(viewer.state.acceptedTropeProposers[target]).toBeUndefined();
+        expect(viewer.state.pendingReplacement).toBeFalsy();
+        expect(viewer.state.claimHistory.at(-1)).toMatchObject({ text: target, replacementText, approved: true });
+        expect(viewer.events).toContainEqual(
+          expect.objectContaining({
+            type: 'claimResolved',
+            kind: 'replace',
+            replacementText,
+            approved: true,
+            wagerFreed: viewer === guest,
+          }),
+        );
+      }
+      await guest.client.claim(index);
+      await flush();
+      await host.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      expect(host.state.acceptedTropes).toContain(replacementText);
+      expect(host.state.players[guest.myId].marked).toContain(index);
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('leaves the pool and all boards unchanged when a custom replacement is rejected', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      await guest.client.joinGame(code, 'Guest');
+      await host.client.startGame();
+      await flush();
+      const before = structuredClone(host.state);
+      const target = before.tropePool[0];
+      await host.client.proposeCustomTrope('A rejected replacement', undefined, target);
+      await flush();
+      await guest.client.vote(host.state.pendingClaim.claimId, false, 'Keep the old trope');
+      await flush();
+      expect(host.state.tropePool).toEqual(before.tropePool);
+      for (const id of Object.keys(before.players)) {
+        expect(host.state.players[id].board).toEqual(before.players[id].board);
+        expect(host.state.players[id].marked).toEqual(before.players[id].marked);
+        expect(host.state.players[id].wagered).toEqual(before.players[id].wagered);
+      }
+      expect(guest.state.claimHistory.at(-1)).toMatchObject({
+        replacementText: 'A rejected replacement',
+        approved: false,
+      });
+      expect(guest.events).toContainEqual(
+        expect.objectContaining({
+          type: 'claimResolved',
+          replacementText: 'A rejected replacement',
+          approved: false,
+        }),
+      );
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('distinguishes queued custom swaps, merges identical proposals, and explicitly rejects stale targets and names', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      await guest.client.joinGame(code, 'Guest');
+      await host.client.startGame();
+      await flush();
+      const [first, target, otherTarget] = host.state.players[host.myId].board;
+      await host.client.claim(1);
+      await flush();
+      await guest.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      await host.client.proposeAccept(first);
+      await flush();
+      await guest.client.proposeCustomTrope('Queued replacement A', undefined, target);
+      await host.client.proposeCustomTrope('Queued replacement B', undefined, target);
+      await guest.client.proposeCustomTrope('Queued replacement A', undefined, otherTarget);
+      await host.client.proposeCustomTrope('Queued replacement A', undefined, target);
+      await flush();
+      expect(host.state.claimQueue).toHaveLength(3);
+      expect(host.state.claimQueue[0].proposedBy).toEqual([guest.myId, host.myId]);
+      await guest.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      expect(host.state.claimQueue).toEqual([]);
+      expect(host.state.pendingClaim).toBeNull();
+      expect(host.state.tropePool).toContain('Queued replacement A');
+      expect(host.state.tropePool).not.toContain('Queued replacement B');
+      expect(host.state.tropePool).not.toContain(target);
+      expect(host.state.tropePool).toContain(otherTarget);
+      expect(host.state.tropePool).toHaveLength(25);
+      expect(host.state.acceptedTropes).not.toContain(target);
+      expect(host.state.acceptedTropes).not.toContain('Queued replacement A');
+      expect(host.events).toContainEqual(
+        expect.objectContaining({
+          type: 'proposalRejected',
+          message: expect.stringContaining('no longer available'),
+        }),
+      );
+      expect(guest.events).toContainEqual(
+        expect.objectContaining({
+          type: 'proposalRejected',
+          message: expect.stringContaining('no longer available'),
+        }),
+      );
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('replaces a called trope immediately when solo, and preserves ordinary custom-claim behavior', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      await host.client.startGame();
+      await flush();
+      const oldPool = [...host.state.tropePool];
+      const target = host.state.players[host.myId].board[0];
+      await host.client.toggleCall(target);
+      await host.client.proposeCustomTrope('Solo replacement', undefined, target);
+      await flush();
+      expect(host.state.pendingClaim).toBeNull();
+      expect(host.state.tropePool).toHaveLength(oldPool.length);
+      expect(host.state.acceptedTropes).not.toContain('Solo replacement');
+      expect(host.state.players[host.myId].marked).not.toContain(0);
+      expect(host.state.calls[host.myId]).toBeUndefined();
+      expect(host.state.callHistory[host.myId]).toContainEqual(
+        expect.objectContaining({ text: target, status: 'replaced' }),
+      );
+      await host.client.proposeCustomTrope('Ordinary custom claim');
+      await flush();
+      expect(host.state.acceptedTropes).toContain('Ordinary custom claim');
+      expect(host.state.tropePool).toHaveLength(oldPool.length + 1);
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('removes an accepted mark and its bingo when swapping, and also replaces unused pool tropes', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      const state = structuredClone(host.state);
+      state.started = true;
+      const player = state.players[host.myId];
+      player.marked = [0, 1, 2, 3, 4];
+      state.acceptedTropes = player.board.slice(0, 5);
+      expect(getCompletedLines(player.marked)).toHaveLength(1);
+      const result = applyServerGameAction(state, host.myId, {
+        t: 'proposeCustom',
+        text: 'Unmarked row replacement',
+        replaceText: player.board[0],
+      });
+      expect(result.state.players[host.myId].marked).toEqual([1, 2, 3, 4]);
+      expect(getCompletedLines(result.state.players[host.myId].marked)).toEqual([]);
+      expect(result.state.acceptedTropes).not.toContain('Unmarked row replacement');
+      const unused = state.tropePool.find((text) => !player.board.includes(text));
+      expect(unused).toBeDefined();
+      const unusedResult = applyServerGameAction(state, host.myId, {
+        t: 'proposeCustom',
+        text: 'Unused pool replacement',
+        replaceText: unused,
+      });
+      expect(unusedResult.state.players[host.myId].board).toEqual(player.board);
+      expect(unusedResult.state.players[host.myId].marked).toEqual(player.marked);
+      expect(unusedResult.state.tropePool).toHaveLength(state.tropePool.length);
+      expect(unusedResult.state.tropePool).toContain('Unused pool replacement');
+      expect(unusedResult.state.tropePool).not.toContain(unused);
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('rejects invalid custom replacements explicitly without partially changing the state', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      const state = structuredClone(host.state);
+      state.started = true;
+      for (const action of [
+        { text: 'New trope', replaceText: 'No longer in play' },
+        { text: state.tropePool[1], replaceText: state.tropePool[0] },
+        { text: 'FREE SPACE', replaceText: state.tropePool[0] },
+        { text: 'New trope', replaceText: 'FREE SPACE' },
+        { text: ' ', replaceText: state.tropePool[0] },
+        { text: 'x'.repeat(61), replaceText: state.tropePool[0] },
+        { text: 'New trope', replaceText: 3 },
+      ]) {
+        const result = applyServerGameAction(state, host.myId, { t: 'proposeCustom', ...action });
+        expect(result.state).toEqual(state);
+        expect(result.messages).toContainEqual(expect.objectContaining({ t: 'proposalRejected', to: host.myId }));
+      }
+      const ended = { ...state, gameOver: true };
+      const result = applyServerGameAction(ended, host.myId, {
+        t: 'proposeCustom',
+        text: 'New trope',
+        replaceText: state.tropePool[0],
+      });
+      expect(result.state).toEqual(ended);
+      expect(result.messages).toContainEqual(expect.objectContaining({ t: 'proposalRejected', to: host.myId }));
+    } finally {
+      host.client.destroy();
+    }
+  });
+
   it('includes browsing evidence in the claim request without a preceding view request', async () => {
     const host = makeTrackedClient();
     try {
@@ -116,6 +648,95 @@ describe('GameClient', () => {
       host.client.destroy();
     }
   });
+  it('replicates explicit readiness and clears it on wager changes and reset', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      await guest.client.setReady(true);
+      await flush();
+      expect(host.state.players[guest.myId].ready).toBe(true);
+      expect(host.state.players[guest.myId].wagered).toEqual([]);
+      expect(GameClient.getSavedSnapshot(code).state.players[guest.myId].ready).toBe(true);
+      await guest.client.setWager([]);
+      await flush();
+      expect(host.state.players[guest.myId].ready).toBe(true);
+      await guest.client.setWager([0]);
+      await flush();
+      expect(host.state.players[guest.myId].ready).toBe(false);
+      await guest.client.setReady(true);
+      await flush();
+      await host.client.setReady(true);
+      await flush();
+      host.client.updateMovie({ title: 'Different pre-game movie' });
+      await flush();
+      expect(Object.values(host.state.players).every((player) => player.ready === false)).toBe(true);
+      await guest.client.setReady(true);
+      await flush();
+      host.client.startGame();
+      await flush();
+      expect(host.state.started).toBe(true);
+      await guest.client.setReady(false);
+      await flush();
+      expect(host.state.players[guest.myId].ready).toBe(true);
+      host.client.resetGame(['horror'], [], false, {}, 25);
+      await flush();
+      expect(Object.values(host.state.players).every((player) => player.ready === false)).toBe(true);
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('records all voters, including disagreement, for completed-vote catch-up', async () => {
+    const players = Array.from({ length: 4 }, makeTrackedClient);
+    const [host, first, second, last] = players;
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      for (const [index, guest] of players.slice(1).entries()) await guest.client.joinGame(code, `Guest ${index}`);
+      host.client.startGame();
+      await flush();
+      await host.client.claim(0);
+      await flush();
+      const claimId = host.state.pendingClaim.claimId;
+      await first.client.vote(claimId, true);
+      await second.client.vote(claimId, true);
+      await flush();
+      expect(host.state.claimHistory.at(-1)).toMatchObject({
+        approved: true,
+        voterIds: expect.arrayContaining([host.myId, first.myId, second.myId]),
+        participantIds: expect.arrayContaining(players.map((player) => player.myId)),
+      });
+      expect(host.state.claimHistory.at(-1).voterIds).not.toContain(last.myId);
+      await host.client.claim(1);
+      await flush();
+      const nextId = host.state.pendingClaim.claimId;
+      await last.client.vote(nextId, false);
+      await first.client.vote(nextId, true);
+      await second.client.vote(nextId, true);
+      await flush();
+      expect(host.state.claimHistory.at(-1).voterIds).toContain(last.myId);
+      expect(last.state.claimHistory).toEqual(host.state.claimHistory);
+    } finally {
+      players.forEach((player) => player.client.destroy());
+    }
+  });
+
+  it.each([25, 30, 40, 50, 60])('creates a game with exactly %i unique tropes and 25-space boards', async (count) => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, count);
+      expect(host.state.totalTropes).toBe(count);
+      expect(host.state.tropePool).toHaveLength(count);
+      expect(new Set(host.state.tropePool).size).toBe(count);
+      expect(host.state.players[host.myId].board).toHaveLength(25);
+    } finally {
+      host.client.destroy();
+    }
+  });
+
   beforeEach(() => {
     resetFakeSupabase();
     sessionStorage.clear();
@@ -191,45 +812,41 @@ describe('GameClient', () => {
     }
   });
 
-  it.each([false, true])(
-    'fully recovers an apparently connected seat immediately with server gameplay %s',
-    async (serverGameplay) => {
-      setFakeServerGameplayEnabled(serverGameplay);
-      const host = makeTrackedClient();
-      const source = makeTrackedClient();
-      const target = makeTrackedClient();
-      try {
-        const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
-        await source.client.joinGame(code, 'Original player');
-        await target.client.joinGame(code, 'Temporary player');
-        source.client.changeAvatar('🍿');
-        source.client.setWager([0, 1]);
-        await flush();
-        host.client.startGame();
-        await flush();
-        const original = structuredClone(host.state.players[source.myId]);
-        await host.client.requestBoardRecovery(target.myId, source.myId, 0);
-        await flush();
-        expect(host.state.players[target.myId]).toMatchObject({
-          name: original.name,
-          avatar: original.avatar,
-          board: original.board,
-          marked: original.marked,
-          wagered: original.wagered,
-        });
-        expect(host.state.players[source.myId]).toBeUndefined();
-        expect(target.state.players[target.myId].name).toBe('Original player');
-        expect(source.events).toContainEqual(
-          expect.objectContaining({ type: 'kicked', reason: 'Your player session was recovered on another device.' }),
-        );
-        expect(host.state.pendingBoardRecovery).toBeNull();
-      } finally {
-        host.client.destroy();
-        source.client.destroy();
-        target.client.destroy();
-      }
-    },
-  );
+  it('fully recovers an apparently connected seat immediately', async () => {
+    const host = makeTrackedClient();
+    const source = makeTrackedClient();
+    const target = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      await source.client.joinGame(code, 'Original player');
+      await target.client.joinGame(code, 'Temporary player');
+      source.client.changeAvatar('🍿');
+      source.client.setWager([0, 1]);
+      await flush();
+      host.client.startGame();
+      await flush();
+      const original = structuredClone(host.state.players[source.myId]);
+      await host.client.requestBoardRecovery(target.myId, source.myId, 0);
+      await flush();
+      expect(host.state.players[target.myId]).toMatchObject({
+        name: original.name,
+        avatar: original.avatar,
+        board: original.board,
+        marked: original.marked,
+        wagered: original.wagered,
+      });
+      expect(host.state.players[source.myId]).toBeUndefined();
+      expect(target.state.players[target.myId].name).toBe('Original player');
+      expect(source.events).toContainEqual(
+        expect.objectContaining({ type: 'kicked', reason: 'Your player session was recovered on another device.' }),
+      );
+      expect(host.state.pendingBoardRecovery).toBeNull();
+    } finally {
+      host.client.destroy();
+      source.client.destroy();
+      target.client.destroy();
+    }
+  });
 
   it.each([10, 30, 300])(
     'gives the challenged seat a %s-second deadline and source-only cancellation',
@@ -372,73 +989,35 @@ describe('GameClient', () => {
     }
   });
 
-  it.each([false, true])(
-    'does not delay a claim behind a slow reaction with server gameplay %s',
-    async (serverGameplay) => {
-      setFakeServerGameplayEnabled(serverGameplay);
-      const host = makeTrackedClient();
-      let release;
-      const delayed = new Promise((resolve) => {
-        release = resolve;
-      });
-      try {
-        await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
-        host.client.startGame();
-        await flush();
-        const original = host.client._relayRequest.bind(host.client);
-        vi.spyOn(host.client, '_relayRequest').mockImplementation(async (operation, values) => {
-          if (values?.message?.t === 'reaction') await delayed;
-          return original(operation, values);
-        });
-        host.client.sendReaction('😂');
-        await flush(2);
-        const text = host.state.players[host.myId].board[0];
-        host.client.claim(0);
-        await flush();
-        expect(host.state.acceptedTropes).toContain(text);
-      } finally {
-        release();
-        await flush();
-        host.client.destroy();
-      }
-    },
-  );
-
-  it('publishes accepted state without waiting for a slow result notification on the older relay', async () => {
-    setFakeServerGameplayEnabled(false);
+  it('does not delay a claim behind a slow reaction', async () => {
     const host = makeTrackedClient();
-    const guest = makeTrackedClient();
     let release;
     const delayed = new Promise((resolve) => {
       release = resolve;
     });
     try {
-      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
-      await guest.client.joinGame(code, 'Guest');
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
       host.client.startGame();
       await flush();
-      host.client.claim(0);
-      await flush();
-      const text = host.state.pendingClaim.text;
       const original = host.client._relayRequest.bind(host.client);
       vi.spyOn(host.client, '_relayRequest').mockImplementation(async (operation, values) => {
-        if (values?.message?.t === 'resolved') await delayed;
+        if (values?.message?.t === 'reaction') await delayed;
         return original(operation, values);
       });
-      guest.client.vote(host.state.pendingClaim.claimId, true);
+      host.client.sendReaction('😂');
+      await flush(2);
+      const text = host.state.players[host.myId].board[0];
+      host.client.claim(0);
       await flush();
-      expect(guest.state.acceptedTropes).toContain(text);
-      expect(guest.state.pendingClaim).toBeNull();
+      expect(host.state.acceptedTropes).toContain(text);
     } finally {
       release();
       await flush();
       host.client.destroy();
-      guest.client.destroy();
     }
   });
 
-  it.each([false, true])('accepts solo claims immediately with server gameplay %s', async (serverGameplay) => {
-    setFakeServerGameplayEnabled(serverGameplay);
+  it('accepts solo claims immediately', async () => {
     const host = makeTrackedClient();
     try {
       await host.client.hostGame('Solo host', ['horror'], [], false, {}, 25);
@@ -454,41 +1033,37 @@ describe('GameClient', () => {
     }
   });
 
-  it.each([false, true])(
-    'keeps a joining guest alive before subscription acknowledgment with server gameplay %s',
-    async (serverGameplay) => {
-      setFakeServerGameplayEnabled(serverGameplay);
-      const host = makeTrackedClient();
-      const guest = makeTrackedClient();
-      try {
-        const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
-        const channel = guest.client.supabase.channel.bind(guest.client.supabase);
-        vi.spyOn(guest.client.supabase, 'channel').mockImplementation((...args) => {
-          const subscription = channel(...args);
-          const subscribe = subscription.subscribe.bind(subscription);
-          subscription.subscribe = (callback) =>
-            subscribe(async (status, error) => {
-              if (status === 'SUBSCRIBED') {
-                await host.client._send({ t: 'state', state: host.client.state });
-                await flush();
-              }
-              callback(status, error);
-            });
-          return subscription;
-        });
-        await guest.client.joinGame(code, 'Guest');
-        await flush();
-        expect(guest.events.some((event) => event.type === 'kicked')).toBe(false);
-        expect(guest.client._destroyed).toBeFalsy();
-        expect(guest.state.players[guest.myId].name).toBe('Guest');
-        expect(Object.keys(host.state.players)).toHaveLength(2);
-        expect(guest.client._pendingJoin).toBeNull();
-      } finally {
-        host.client.destroy();
-        guest.client.destroy();
-      }
-    },
-  );
+  it('keeps a joining guest alive before subscription acknowledgment', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 25);
+      const channel = guest.client.supabase.channel.bind(guest.client.supabase);
+      vi.spyOn(guest.client.supabase, 'channel').mockImplementation((...args) => {
+        const subscription = channel(...args);
+        const subscribe = subscription.subscribe.bind(subscription);
+        subscription.subscribe = (callback) =>
+          subscribe(async (status, error) => {
+            if (status === 'SUBSCRIBED') {
+              await host.client._send({ t: 'state', state: host.client.state });
+              await flush();
+            }
+            callback(status, error);
+          });
+        return subscription;
+      });
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      expect(guest.events.some((event) => event.type === 'kicked')).toBe(false);
+      expect(guest.client._destroyed).toBeFalsy();
+      expect(guest.state.players[guest.myId].name).toBe('Guest');
+      expect(Object.keys(host.state.players)).toHaveLength(2);
+      expect(guest.client._pendingJoin).toBeNull();
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
 
   it('clears the pending join when subscription fails', async () => {
     const host = makeTrackedClient();
@@ -525,13 +1100,7 @@ describe('GameClient', () => {
     }
   });
 
-  it.each([
-    [false, 'host'],
-    [false, 'guest'],
-    [true, 'host'],
-    [true, 'guest'],
-  ])('counts the %s server-gameplay %s proposers automatic approval', async (serverGameplay, proposerRole) => {
-    setFakeServerGameplayEnabled(serverGameplay);
+  it.each(['host', 'guest'])("counts the %s proposer's automatic approval", async (proposerRole) => {
     const host = makeTrackedClient();
     const guest = makeTrackedClient();
     try {
@@ -1256,6 +1825,36 @@ describe('GameClient', () => {
     expect(host.events.find((event) => event.type === 'proposalRejected').message).toHaveLength(240);
   });
 
+  it('holds trope views back and sends them with the next action, after a delay, or when hidden', async () => {
+    const host = makeTrackedClient();
+    await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
+    const [first, second, third] = host.state.players[host.myId].board;
+    const views = () => host.state.superlativeStats?.[host.myId]?.views || 0;
+    vi.useFakeTimers();
+    try {
+      host.client.recordTropeView(first);
+      await vi.advanceTimersByTimeAsync(10000);
+      host.client.recordTropeView(second);
+      expect(views()).toBe(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(views()).toBe(2);
+
+      host.client.recordTropeView(third);
+      host.client.setWager([0]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(views()).toBe(3);
+
+      host.client.recordTropeView(first);
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(views()).toBe(4);
+      visibility.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('replicates superlative activity and outcomes so every player derives the same awards', async () => {
     const host = makeTrackedClient();
     const code = await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
@@ -1869,6 +2468,48 @@ describe('GameClient', () => {
     });
   });
 
+  it('creates a relay-valid game from holiday movie metadata and suggestions', async () => {
+    const host = makeTrackedClient();
+    const invoke = vi.spyOn(host.client.supabase.functions, 'invoke');
+    const holidaySelections = [
+      { genre: 'horror', subgenre: 'slasher' },
+      { genre: 'holiday', subgenre: 'christmas' },
+    ];
+    const movie = {
+      title: 'Terrifier 3',
+      year: '2024',
+      type: 'movie',
+      poster: null,
+      imdbID: 'tt27911000',
+      director: 'Damien Leone',
+      actors: 'Lauren LaVera, David Howard Thornton',
+      genres: ['horror', 'thriller', 'holiday'],
+      unmapped: [],
+      subgenreSelections: holidaySelections,
+    };
+
+    try {
+      await host.client.hostGame(
+        'Alice',
+        ['horror', 'thriller', 'holiday'],
+        holidaySelections,
+        false,
+        {},
+        25,
+        [],
+        {},
+        {},
+        movie,
+      );
+
+      const request = invoke.mock.calls.find(([, options]) => options.body.operation === 'create')?.[1].body;
+      expect(request).toBeDefined();
+      expect(() => validateRelayPayload(request)).not.toThrow();
+    } finally {
+      host.client.destroy();
+    }
+  });
+
   it('updates movie theme metadata without changing the active board configuration', async () => {
     const host = makeTrackedClient();
     await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
@@ -2393,12 +3034,81 @@ describe('GameClient', () => {
     expect(host.state.players[host.myId].board).toEqual(oldBoard);
   });
 
-  it('ignores a board swap request before the game has started', async () => {
+  it('approves or declines a lobby board swap correctly', async () => {
     const host = makeTrackedClient();
-    await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
-    host.client.proposeBoardSwap();
-    await flush();
-    expect(host.state.pendingClaim).toBeNull();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Alice', ['horror'], [], true, {}, 40);
+      await guest.client.joinGame(code, 'Bob');
+      await flush();
+      await guest.client.setWager([0]);
+      await guest.client.setReady(true);
+      await host.client.setReady(true);
+      await flush();
+      const oldBoard = [...guest.state.players[guest.myId].board];
+      const hostBoard = [...host.state.players[host.myId].board];
+      await guest.client.proposeBoardSwap();
+      await flush();
+      expect(host.state.pendingClaim.kind).toBe('reroll');
+      expect(host.state.players[guest.myId].board).toEqual(oldBoard);
+      await host.client.vote(host.state.pendingClaim.claimId, false);
+      await flush();
+      expect(guest.state.players[guest.myId]).toMatchObject({ board: oldBoard, wagered: [0], ready: true });
+
+      await guest.client.proposeBoardSwap();
+      await flush();
+      await host.client.vote(host.state.pendingClaim.claimId, true);
+      await flush();
+      const player = guest.state.players[guest.myId];
+      expect(player.board).toHaveLength(25);
+      expect(player.board).not.toEqual(oldBoard);
+      expect(player.board[12]).toBe('FREE SPACE');
+      expect(player.marked).toEqual([12]);
+      expect(player.wagered).toEqual([]);
+      expect(player.ready).toBe(false);
+      expect(host.state.players[host.myId]).toMatchObject({ board: hostBoard, ready: true });
+      expect(guest.state.activityLog.at(-1).text).toContain('was dealt a fresh board');
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('applies a solo lobby board swap immediately', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Alice', ['horror'], [], false, {}, 40);
+      await flush();
+      await host.client.setWager([0]);
+      await host.client.setReady(true);
+      await host.client.proposeBoardSwap();
+      await flush();
+      expect(host.state.pendingClaim).toBeNull();
+      expect(host.state.players[host.myId]).toMatchObject({ wagered: [], ready: false });
+    } finally {
+      host.client.destroy();
+    }
+  });
+
+  it('rejects a wager submitted for an old board after a re-deal', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Alice', ['horror'], [], false, {}, 40);
+      const state = structuredClone(host.state);
+      const oldBoard = [...state.players[host.myId].board];
+      [state.players[host.myId].board[0], state.players[host.myId].board[1]] = [oldBoard[1], oldBoard[0]];
+      const result = applyServerGameAction(state, host.myId, { t: 'setWager', indices: [0], board: oldBoard });
+      expect(result.state.players[host.myId].wagered).toEqual([]);
+      expect(result.messages).toContainEqual(
+        expect.objectContaining({
+          t: 'proposalRejected',
+          to: host.myId,
+          message: expect.stringContaining('board changed'),
+        }),
+      );
+    } finally {
+      host.client.destroy();
+    }
   });
 
   it('does not allow an accepted trope to be proposed for replacement', async () => {
@@ -3006,7 +3716,6 @@ describe('GameClient connection stability', () => {
   });
 
   it('offers disconnected seats to a returning tab with the same Auth identity', async () => {
-    setFakeServerGameplayEnabled(false);
     const host = makeTrackedClient();
     const code = await host.client.hostGame('Alice', ['horror'], [], false, { horror: 50 }, 25);
     const guest = makeTrackedClient();
@@ -3019,6 +3728,9 @@ describe('GameClient connection stability', () => {
       const original = structuredClone(host.state.players[guestId]);
       guest.client.channel.simulateDrop();
       host.client._markDisconnected(guestId);
+      // The relay persists the disconnect on the next action after the seat goes stale.
+      setFakePlayerLastSeen(code, guestId, Date.now() - 180_000);
+      await host.client.setReady(true);
       await flush();
 
       returning.setAuthUserId(guest.authUserId);

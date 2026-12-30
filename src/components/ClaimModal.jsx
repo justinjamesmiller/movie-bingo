@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropes.js';
+import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropeSettings.js';
 import { getDisagreeRationales } from '../data/disagreeRationales.js';
 import { useTropeDescription } from '../hooks/useTropeDescription.js';
 import { formatPlayerName } from '../utils/playerName.js';
@@ -16,6 +16,7 @@ export default function ClaimModal({
   onClose,
   onBrowseQueue,
   onShowQueue,
+  started = true,
 }) {
   const [choosingRationale, setChoosingRationale] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -35,8 +36,10 @@ export default function ClaimModal({
   const isClaimant = pendingClaim.byId === myId;
   const isUndo = pendingClaim.kind === 'unmark';
   const isReplace = pendingClaim.kind === 'replace';
+  const isCustomReplacement = isReplace && !!pendingClaim.replacementText;
   const isWagerChange = pendingClaim.kind === 'wagerChange';
   const isReroll = pendingClaim.kind === 'reroll';
+  const isRules = pendingClaim.kind === 'rules';
   const isCustom = pendingClaim.kind === 'mark' && pendingClaim.custom;
   const hasVoted = Object.prototype.hasOwnProperty.call(pendingClaim.votes, myId);
   const {
@@ -79,11 +82,13 @@ export default function ClaimModal({
               ? ' wants to change their wagers:'
               : isReroll
                 ? ' wants a brand new board:'
-                : isCustom
-                  ? ' wants to add a new custom trope:'
-                  : isUndo
-                    ? ' wants to undo this space:'
-                    : ' claims this happened:'}
+                : isRules
+                  ? ' wants to change the rules:'
+                  : isCustom
+                    ? ' wants to add a new custom trope:'
+                    : isUndo
+                      ? ' wants to undo this space:'
+                      : ' claims this happened:'}
         </h3>
         {isWagerChange ? (
           <>
@@ -111,10 +116,13 @@ export default function ClaimModal({
         ) : isReroll ? (
           <p className="hint">
             Their 25 spaces would be re-dealt from the same trope pool. Tropes the group has already accepted stay
-            marked, and their current wagers are cleared.
+            marked, and their current wagers are cleared.{!started && ' Their ready status will also be cleared.'}
           </p>
         ) : (
           <p className="claim-text">{pendingClaim.text}</p>
+        )}
+        {isRules && pendingClaim.rules?.teams?.mode === 'shared' && (
+          <p className="hint">Approval may deal fresh shared team boards. Tropes already accepted stay marked.</p>
         )}
         {additionalProposers.length > 0 && <p className="hint">Also proposed by: {additionalProposers.join(', ')}</p>}
         {pendingClaim.sceneContexts?.length > 0 && (
@@ -135,7 +143,17 @@ export default function ClaimModal({
             <em>{description.what}</em>
           </p>
         )}
-        {isReplace && (
+        {pendingClaim.poolOnly && (
+          <p className="hint">Approval adds this trope to the game pool unmarked; existing boards do not change.</p>
+        )}
+        {isCustomReplacement && (
+          <p className="hint">
+            Replace with: <strong>{pendingClaim.replacementText}</strong>. Approval swaps this into the entire game pool
+            and affected boards, unmarked. Existing marks, wagers, and successful-call markers for the old trope are
+            removed, and bingos may be lost. This is not a claim that the new trope has happened.
+          </p>
+        )}
+        {isReplace && !isCustomReplacement && (
           <p className="hint">
             The new trope would be drawn from:{' '}
             <strong>
@@ -150,7 +168,7 @@ export default function ClaimModal({
               <p className="hint">
                 {isReplace ? 'Why keep this trope?' : 'Why are you disagreeing?'} This is optional and stays anonymous.
               </p>
-              {getDisagreeRationales(pendingClaim.kind).map((rationale) => (
+              {getDisagreeRationales(pendingClaim.kind, pendingClaim.poolOnly).map((rationale) => (
                 <button key={rationale} className="btn" onClick={() => onDisagree(rationale)}>
                   {rationale}
                 </button>
@@ -171,11 +189,13 @@ export default function ClaimModal({
                     ? '👍 Agree, allow it'
                     : isReroll
                       ? '👍 Agree, deal a new board'
-                      : isCustom
-                        ? '👍 Agree, add it'
-                        : isUndo
-                          ? '👍 Agree, undo it'
-                          : '👍 Agree, it happened'}
+                      : isRules
+                        ? '👍 Agree, change the rules'
+                        : isCustom
+                          ? '👍 Agree, add it'
+                          : isUndo
+                            ? '👍 Agree, undo it'
+                            : '👍 Agree, it happened'}
               </button>
               <button
                 className={`btn disagree${isReplace ? ' swap-disagree' : ''}`}
@@ -187,11 +207,13 @@ export default function ClaimModal({
                     ? '👎 Deny it'
                     : isReroll
                       ? '👎 Keep their board'
-                      : isCustom
-                        ? '👎 Reject it'
-                        : isUndo
-                          ? '👎 Keep it marked'
-                          : '👎 Disagree'}
+                      : isRules
+                        ? '👎 Keep the current rules'
+                        : isCustom
+                          ? '👎 Reject it'
+                          : isUndo
+                            ? '👎 Keep it marked'
+                            : '👎 Disagree'}
               </button>
             </div>
           ))}

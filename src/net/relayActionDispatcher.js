@@ -22,8 +22,9 @@ export class RelayActionDispatcher {
 
   dispatchConnected(action) {
     const client = this.client;
-    if (client._serverGameplayEnabled && this.serverGameplayActions.has(action?.t)) {
+    if (this.serverGameplayActions.has(action?.t)) {
       clearTimeout(client._viewFlushTimer);
+      client._viewFlushTimer = null;
       if (!client._viewBatch && client._pendingViews?.length)
         client._viewBatch = { id: crypto.randomUUID(), texts: client._pendingViews.splice(0, 20) };
       const viewBatch = client._viewBatch;
@@ -32,8 +33,7 @@ export class RelayActionDispatcher {
         ._send({ t: 'action', from: client.myId, action, ...(viewBatch && { viewBatch }) })
         .then((result) => {
           if (result && client._viewBatch === viewBatch) client._viewBatch = null;
-          if (result && client._pendingViews?.length)
-            client._viewFlushTimer = setTimeout(() => client.flushTropeViews(), 300);
+          if (result && client._pendingViews?.length) client._scheduleViewFlush();
           return result;
         });
     }

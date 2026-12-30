@@ -16,6 +16,7 @@ export class ClaimQueueLifecycle {
       state.pendingClaim?.kind === 'mark' &&
       kind === 'mark' &&
       state.pendingClaim.text === text &&
+      !!state.pendingClaim.poolOnly === !!meta.poolOnly &&
       !!state.pendingClaim.custom === !!meta.custom
     ) {
       this.context.mergeDuplicateMarkProposal(playerId, text, scene);
@@ -32,6 +33,8 @@ export class ClaimQueueLifecycle {
         item.kind === kind &&
         item.meta.genre === meta.genre &&
         item.meta.subgenre === meta.subgenre &&
+        item.meta.replacementText === meta.replacementText &&
+        !!item.meta.poolOnly === !!meta.poolOnly &&
         !!item.meta.custom === !!meta.custom,
     );
     if (duplicate) {
@@ -88,9 +91,32 @@ export class ClaimQueueLifecycle {
       const proposers = entry.proposedBy.filter((id) => state.players[id]?.connected);
       if (!proposers.length) continue;
       const accepted = state.acceptedTropes.includes(entry.text);
-      if ((entry.kind === 'unmark' && !accepted) || (entry.kind !== 'unmark' && accepted)) continue;
+      const customReplacement = entry.kind === 'replace' && entry.meta.custom && entry.meta.replacementText;
+      if (entry.meta.poolOnly && state.tropePool.includes(entry.text)) {
+        const message = 'That custom trope is already in the game pool.';
+        for (const id of proposers) {
+          if (id === this.context.getPlayerId()) this.context.onEvent({ type: 'proposalRejected', message });
+          this.context.send({ t: 'proposalRejected', to: id, message });
+        }
+        continue;
+      }
+      if (customReplacement) {
+        if (!state.tropePool.includes(entry.text) || state.tropePool.includes(entry.meta.replacementText)) {
+          const message =
+            'A queued custom swap is no longer available because its tropes changed. Submit a new proposal.';
+          for (const id of proposers) {
+            if (id === this.context.getPlayerId()) this.context.onEvent({ type: 'proposalRejected', message });
+            this.context.send({ t: 'proposalRejected', to: id, message });
+          }
+          continue;
+        }
+      }
+      if ((entry.kind === 'unmark' && !accepted) || (entry.kind !== 'unmark' && accepted && !customReplacement))
+        continue;
       if (!entry.meta.custom && !state.tropePool.includes(entry.text)) continue;
-      for (const id of proposers.slice(1)) this.context.superlativeStats(id).submissions += 1;
+      if (!entry.meta.poolOnly) {
+        for (const id of proposers.slice(1)) this.context.superlativeStats(id).submissions += 1;
+      }
       this.context.startClaim(proposers[0], entry.text, entry.kind, {
         ...entry.meta,
         proposedBy: proposers,

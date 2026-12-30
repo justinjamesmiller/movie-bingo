@@ -8,10 +8,9 @@
 // LABEL_SUBGENRE_MAP below is a hand-picked set of common phrasings, not
 // exhaustive.
 const SPARQL_ENDPOINT = 'https://query.wikidata.org/sparql';
-
-export function isWikidataLookupAvailable() {
-  return true;
-}
+const LOOKUP_TIMEOUT_MS = 2500;
+const MAX_CACHED_TITLES = 100;
+const labelCache = new Map();
 
 // Each entry: if ANY of `match` appears in a Wikidata genre label or the plot,
 // suggest that {genre, subgenre}.
@@ -88,13 +87,110 @@ const LABEL_SUBGENRE_MAP = [
   { match: ['travel documentary', 'travel show', 'travel television'], genre: 'tv', subgenre: 'travel' },
   { match: ['lifestyle television', 'lifestyle show'], genre: 'tv', subgenre: 'lifestyle' },
   { match: ['docuseries', 'documentary series'], genre: 'tv', subgenre: 'docuseries' },
+  {
+    match: ['christmas film'],
+    plotMatch: ['christmas eve', 'christmas day', 'christmas morning', 'christmas season', 'christmas spirit'],
+    genre: 'holiday',
+    subgenre: 'christmas',
+    usePlot: false,
+  },
+  {
+    match: ['halloween film'],
+    plotMatch: ['halloween night', 'on halloween', 'halloween party', 'halloween festivities', 'trick-or-treat'],
+    genre: 'holiday',
+    subgenre: 'halloween',
+    usePlot: false,
+  },
+  {
+    match: ["valentine's day film", 'valentines day film'],
+    plotMatch: ["valentine's day", 'valentines day', "valentine's dance", "valentine's party"],
+    genre: 'holiday',
+    subgenre: 'valentines-day',
+    usePlot: false,
+  },
+  {
+    match: ["new year's eve film", 'new years eve film', "new year's day film", 'new years day film'],
+    plotMatch: [
+      "new year's eve",
+      'new years eve',
+      "new year's day",
+      'new years day',
+      'new year countdown',
+      'countdown to midnight',
+    ],
+    genre: 'holiday',
+    subgenre: 'new-years-eve',
+    usePlot: false,
+  },
+  {
+    match: ['thanksgiving film'],
+    plotMatch: [
+      'thanksgiving day',
+      'thanksgiving dinner',
+      'thanksgiving meal',
+      'thanksgiving weekend',
+      'thanksgiving holiday',
+      'turkey day',
+    ],
+    genre: 'holiday',
+    subgenre: 'thanksgiving',
+    usePlot: false,
+  },
+  {
+    match: ['easter film'],
+    plotMatch: ['easter sunday', 'easter weekend', 'easter egg hunt', 'easter bunny', 'easter service'],
+    genre: 'holiday',
+    subgenre: 'easter',
+    usePlot: false,
+  },
+  {
+    match: ["st. patrick's day film", "saint patrick's day film", 'st patricks day film'],
+    plotMatch: [
+      "st. patrick's day",
+      "st patrick's day",
+      "saint patrick's day",
+      'st. patricks day',
+      'st patricks day',
+      "st. paddy's day",
+      'st paddys day',
+    ],
+    genre: 'holiday',
+    subgenre: 'st-patricks-day',
+    usePlot: false,
+  },
+  {
+    match: ['hanukkah film', 'chanukah film'],
+    plotMatch: ['hanukkah', 'chanukah', 'hanukkah candles', 'festival of lights'],
+    genre: 'holiday',
+    subgenre: 'hanukkah',
+    usePlot: false,
+  },
+  {
+    match: ['independence day film', 'fourth of july film'],
+    plotMatch: ['independence day', 'fourth of july', '4th of july', 'july fourth', 'july 4th'],
+    genre: 'holiday',
+    subgenre: 'independence-day',
+    usePlot: false,
+  },
+  {
+    match: ['lunar new year film', 'chinese new year film', 'spring festival film'],
+    plotMatch: ['lunar new year', 'chinese new year', 'spring festival', 'seollal', 'vietnamese new year'],
+    genre: 'holiday',
+    subgenre: 'lunar-new-year',
+    usePlot: false,
+  },
 ];
+
+function normalizeMatchText(value) {
+  return value.toLowerCase().replace(/[‘’]/g, "'");
+}
 
 // Returns best-effort suggestions from Wikidata genre labels and an optional
 // plot summary. Plot matches are approximate and should never block a lookup.
-export async function getSuggestedSubgenres(imdbID, plot = '') {
-  const plotText = typeof plot === 'string' ? plot.toLowerCase() : '';
+export async function getSuggestedSubgenres(imdbID, plot = '', { signal, onRetry, onFallback } = {}) {
+  const plotText = typeof plot === 'string' ? normalizeMatchText(plot) : '';
   if (!imdbID) return suggestFromLabelsAndPlot([], plotText);
+  if (labelCache.has(imdbID)) return suggestFromLabelsAndPlot(labelCache.get(imdbID), plotText);
   const query = `
     SELECT ?genreLabel WHERE {
       ?film wdt:P345 "${imdbID}".
@@ -102,16 +198,60 @@ export async function getSuggestedSubgenres(imdbID, plot = '') {
       SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
     }
   `;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const labels = await fetchGenreLabels(query, signal);
+      if (labelCache.size >= MAX_CACHED_TITLES) labelCache.delete(labelCache.keys().next().value);
+      labelCache.set(imdbID, labels);
+      return suggestFromLabelsAndPlot(labels, plotText);
+    } catch (error) {
+      if (error.name === 'TimeoutError' && attempt === 0 && !signal?.aborted) {
+        onRetry?.();
+        continue;
+      }
+      onFallback?.(signal?.aborted ? 'cancelled' : 'unavailable');
+      return suggestFromLabelsAndPlot([], plotText);
+    }
+  }
+}
+
+async function fetchGenreLabels(query, signal) {
+  const controller = new AbortController();
+  let timeout;
+  let cancel;
+  const deadline = new Promise((_, reject) => {
+    cancel = () => {
+      controller.abort();
+      reject(new DOMException('Wikidata lookup cancelled.', 'AbortError'));
+    };
+    if (signal?.aborted) {
+      cancel();
+      return;
+    }
+    signal?.addEventListener('abort', cancel, { once: true });
+    timeout = setTimeout(() => {
+      reject(new DOMException('Wikidata lookup timed out.', 'TimeoutError'));
+      controller.abort();
+    }, LOOKUP_TIMEOUT_MS);
+  });
   try {
-    const res = await fetch(`${SPARQL_ENDPOINT}?query=${encodeURIComponent(query)}&format=json`, {
-      headers: { Accept: 'application/sparql-results+json' },
-    });
-    if (!res.ok) return suggestFromLabelsAndPlot([], plotText);
-    const data = await res.json();
-    const labels = (data.results?.bindings || []).map((b) => (b.genreLabel?.value || '').toLowerCase());
-    return suggestFromLabelsAndPlot(labels, plotText);
-  } catch {
-    return suggestFromLabelsAndPlot([], plotText);
+    return await Promise.race([
+      (async () => {
+        if (controller.signal.aborted) throw new DOMException('Wikidata lookup cancelled.', 'AbortError');
+        const res = await fetch(`${SPARQL_ENDPOINT}?query=${encodeURIComponent(query)}&format=json`, {
+          headers: { Accept: 'application/sparql-results+json' },
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error('Wikidata lookup unavailable.');
+        const data = await res.json();
+        if (!Array.isArray(data.results?.bindings)) throw new Error('Invalid Wikidata lookup response.');
+        return data.results.bindings.map((b) => normalizeMatchText(b.genreLabel?.value || ''));
+      })(),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -119,9 +259,11 @@ function suggestFromLabelsAndPlot(labels, plot) {
   const suggestions = [];
   const seen = new Set();
   for (const entry of LABEL_SUBGENRE_MAP) {
-    const hit = entry.match.some(
-      (phrase) => labels.some((label) => label.includes(phrase)) || (plot && plot.includes(phrase)),
-    );
+    const labelHit = entry.match.some((phrase) => labels.some((label) => label.includes(phrase)));
+    const plotHit =
+      entry.plotMatch?.some((phrase) => plot.includes(phrase)) ||
+      (entry.usePlot !== false && entry.match.some((phrase) => plot && plot.includes(phrase)));
+    const hit = labelHit || plotHit;
     if (!hit) continue;
     const key = `${entry.genre}::${entry.subgenre}`;
     if (seen.has(key)) continue;

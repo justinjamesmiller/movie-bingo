@@ -74,7 +74,7 @@ export default function TropeInfoModal({
           </div>
         ) : (
           <p className="hint">
-            No explanation written for this one yet — go with {isSolo ? 'your' : 'the group&apos;s'} reading of it.
+            No explanation written for this one yet — go with {isSolo ? 'your' : "the group's"} reading of it.
           </p>
         )}
         {sceneContextReadOnly ? (

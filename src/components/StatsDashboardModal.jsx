@@ -6,12 +6,13 @@ export default function StatsDashboardModal({
   acceptedTropes,
   freeSpace,
   callStats = {},
+  winPatterns,
   onCallScoreClick,
   onClose,
 }) {
   const metrics = players.map((player) => ({
     ...player,
-    ...getCurrentPlayerMetrics(player, freeSpace, callStats[player.id]),
+    ...getCurrentPlayerMetrics(player, freeSpace, callStats[player.id], winPatterns),
   }));
   const totalTropes = metrics.reduce((total, player) => total + player.tropes, 0);
   const totalBingos = metrics.reduce((total, player) => total + player.bingos, 0);

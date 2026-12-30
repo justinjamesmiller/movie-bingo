@@ -12,6 +12,7 @@ const GENRE_COLORS = {
   animation: '#cf4b3d',
   biography: '#75614c',
   family: '#438565',
+  holiday: '#2d786b',
   history: '#8a4937',
   music: '#9a3b89',
   musical: '#b1467d',

@@ -134,6 +134,8 @@ export class BoardRecoveryLifecycle {
     target.board = [...source.board];
     target.marked = [...source.marked];
     target.wagered = [...source.wagered];
+    if (state.teams) target.team = source.team;
+    if (!state.started) target.ready = false;
     if (approvedRecovery) {
       target.name = source.name;
       target.avatar = source.avatar;

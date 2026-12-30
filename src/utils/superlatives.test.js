@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   getAllSuperlatives,
   getPlayerAwards,
-  getPlayerSuperlative,
   getPlayerSuperlatives,
   getLatestPlayerAwards,
   recordAwardTransitions,
@@ -255,14 +254,17 @@ describe('superlatives', () => {
   });
 
   it('shows no distinction without evidence rather than giving a participation badge', () => {
-    expect(getPlayerSuperlative(player, gameState)).toBeNull();
     expect(getPlayerSuperlatives([player], gameState)).toEqual({});
   });
 
   it('recognizes a bingo-based distinction', () => {
-    const state = { ...gameState, acceptedTropes: ['Trope 0', 'Trope 1', 'Trope 2', 'Trope 3', 'Trope 4'] };
-    const award = getPlayerSuperlative({ ...player, marked: [0, 1, 2, 3, 4] }, state, {}, { firstBingo: true });
-    expect(['First Bingo', 'Pattern Hunter', 'The Finisher']).toContain(award.name);
+    const state = {
+      ...gameState,
+      acceptedTropes: ['Trope 0', 'Trope 1', 'Trope 2', 'Trope 3', 'Trope 4'],
+      superlativeMilestones: { p1: { firstBingo: true } },
+    };
+    const awards = getPlayerSuperlatives([{ ...player, marked: [0, 1, 2, 3, 4] }], state).p1;
+    expect(awards.map((award) => award.name)).toContain('First Bingo');
   });
 
   it('recognizes a line that needs exactly one more accepted trope', () => {
@@ -420,7 +422,7 @@ describe('superlatives', () => {
     expect(metrics.accepted).toBe(0);
     expect(metrics.bingos).toBe(0);
     expect(metrics.almostBingos).toBe(0);
-    expect(getPlayerSuperlative({ ...player, marked: [12] }, { ...gameState, freeSpace: true })).toBeNull();
+    expect(getPlayerSuperlatives([{ ...player, marked: [12] }], { ...gameState, freeSpace: true })).toEqual({});
   });
 
   it('moves a dynamic superlative when the sole almost-bingo leader changes', () => {

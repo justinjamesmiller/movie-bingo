@@ -14,6 +14,13 @@ function renderLanding(overrides = {}) {
       onCancelLoading={vi.fn()}
       savedSession={null}
       onRejoin={vi.fn()}
+      account={{
+        user: { id: 'account-host', email: 'host@example.com' },
+        loading: false,
+        listGames: vi.fn().mockResolvedValue({ games: [], nextCursor: null }),
+        signOut: vi.fn(),
+        requestLink: vi.fn(),
+      }}
       {...overrides}
     />,
   );
@@ -45,6 +52,33 @@ describe('Landing', () => {
     expect(screen.getByRole('button', { name: 'Advanced Host Setup' })).toBeInTheDocument();
     expect(screen.queryByText("Sub-genres (optional, layered on top of each genre's general pool)")).toBeNull();
     expect(screen.queryByLabelText('Total unique tropes in play')).toBeNull();
+    expect(screen.getByLabelText('Game difficulty')).toHaveValue('40');
+  });
+
+  it.each([25, 30, 40, 50, 60])('submits the difficulty preset with %i unique tropes', (count) => {
+    const onHost = vi.fn();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    renderLanding({ onHost });
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.change(screen.getByLabelText('Game difficulty'), { target: { value: String(count) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    expect(onHost.mock.calls[0][5]).toBe(count);
+  });
+
+  it('keeps difficulty selected when switching setup modes without a duplicate count control', () => {
+    const onHost = vi.fn();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    renderLanding({ onHost });
+    fireEvent.change(screen.getByLabelText('Game difficulty'), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Host Setup' }));
+    expect(screen.queryByLabelText('Total unique tropes in play')).toBeNull();
+    expect(screen.getByLabelText('Game difficulty')).toHaveValue('30');
+    fireEvent.change(screen.getByLabelText('Game difficulty'), { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use Simple Host Setup' }));
+    expect(screen.getByLabelText('Game difficulty')).toHaveValue('60');
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    expect(onHost.mock.calls[0][5]).toBe(60);
   });
 
   it('places Host Game immediately after the host name field', () => {
@@ -60,7 +94,7 @@ describe('Landing', () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     renderLanding({ busy: true, loadingMessage: 'Joining game...', onCancelLoading });
 
-    expect(screen.getByRole('status')).toHaveTextContent('Joining game...');
+    expect(screen.getByText('Joining game...')).toHaveAttribute('role', 'status');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancelLoading).toHaveBeenCalledTimes(1);
   });
@@ -102,15 +136,16 @@ describe('Landing', () => {
       { horror: { general: 100 } },
       null,
       '',
+      { winPatterns: ['lines'], teams: null },
     );
   });
 
-  it('forwards an optional recovery password when creating a game', () => {
+  it('creates an account-hosted game without a recovery password', () => {
     const onHost = vi.fn();
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     renderLanding({ onHost });
     fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
-    fireEvent.change(screen.getByLabelText('Host recovery password (optional)'), { target: { value: 'xy' } });
+    expect(screen.queryByLabelText('Host recovery password (optional)')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
 
     expect(onHost).toHaveBeenCalledWith(
@@ -124,9 +159,9 @@ describe('Landing', () => {
       { horror: 100 },
       { horror: { general: 100 } },
       null,
-      'xy',
+      '',
+      { winPatterns: ['lines'], teams: null },
     );
-    expect(screen.getByLabelText('Host recovery password (optional)')).toHaveValue('');
   });
 
   it('creates a game with a manually selected title', () => {
@@ -141,16 +176,29 @@ describe('Landing', () => {
     expect(onHost.mock.calls[0][1]).toEqual(['horror']);
   });
 
-  it('rejects a one-character recovery password before creating a game', () => {
+  it('allows guest hosting without email and leaves ordinary joining available', async () => {
     const onHost = vi.fn();
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-    renderLanding({ onHost });
+    renderLanding({ onHost, account: { user: null, loading: false, requestLink: vi.fn() } });
     fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
-    fireEvent.change(screen.getByLabelText('Host recovery password (optional)'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
 
-    expect(onHost).not.toHaveBeenCalled();
-    expect(screen.getByText('Use a host recovery password of at least 2 characters.')).toBeInTheDocument();
+    expect(onHost).toHaveBeenCalled();
+    expect(onHost.mock.calls[0].at(-2)).toBe('');
+    expect(screen.getByRole('button', { name: 'Host Game' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Join Game' })).toBeEnabled();
+    expect(await screen.findByLabelText('Host account email')).toBeInTheDocument();
+  });
+  it('forwards an optional guest host password without storing it in the form', () => {
+    const onHost = vi.fn();
+    renderLanding({ onHost, account: { user: null, loading: false, requestLink: vi.fn() } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Guest host' } });
+    fireEvent.change(screen.getByLabelText('Host recovery password (optional)'), {
+      target: { value: 'guest-password' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    expect(onHost.mock.calls[0].at(-2)).toBe('guest-password');
+    expect(screen.getByLabelText('Host recovery password (optional)')).toHaveValue('');
   });
 
   it('asks for only the missing join fields and submits them', () => {

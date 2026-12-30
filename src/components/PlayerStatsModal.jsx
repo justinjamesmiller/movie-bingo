@@ -1,8 +1,17 @@
 import { getCurrentPlayerMetrics, getMarathonMetrics } from '../utils/gameStats.js';
 import ModalShell from './ModalShell.jsx';
 
-export default function PlayerStatsModal({ player, marathon, freeSpace, callStats, onCallScoreClick, onClose }) {
-  const current = getCurrentPlayerMetrics(player, freeSpace, callStats);
+export default function PlayerStatsModal({
+  player,
+  marathon,
+  freeSpace,
+  callStats,
+  winPatterns,
+  onCallScoreClick,
+  onViewBoard,
+  onClose,
+}) {
+  const current = getCurrentPlayerMetrics(player, freeSpace, callStats, winPatterns);
   const marathonTotals = getMarathonMetrics(marathon?.watches).find((entry) => entry.id === player.id);
   const hasMarathon = (marathon?.watches?.length || 0) > 0;
 
@@ -67,9 +76,16 @@ export default function PlayerStatsModal({ player, marathon, freeSpace, callStat
             </>
           )}
         </div>
-        <button className="btn modal-footer" onClick={onClose}>
-          Close
-        </button>
+        <div className="claim-vote-buttons player-options-actions modal-footer">
+          {onViewBoard && (
+            <button className="btn" onClick={onViewBoard}>
+              View Board
+            </button>
+          )}
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
       </div>
     </ModalShell>
   );

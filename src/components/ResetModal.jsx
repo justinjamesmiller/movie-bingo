@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { GENRES, DEFAULT_GENERAL_PERCENT, TOTAL_TROPES_OPTIONS, DEFAULT_TOTAL_TROPES } from '../data/tropes.js';
+import { GENRES, DEFAULT_GENERAL_PERCENT, DEFAULT_TOTAL_TROPES } from '../data/tropeSettings.js';
 import MovieLookup from './MovieLookup.jsx';
 import GenreSubgenrePicker from './GenreSubgenrePicker.jsx';
 import GeneralPercentSliders from './GeneralPercentSliders.jsx';
 import CustomTropesEditor from './CustomTropesEditor.jsx';
 import { balancedRatios } from '../utils/ratios.js';
 import ModalShell from './ModalShell.jsx';
+import DifficultyPicker from './DifficultyPicker.jsx';
+import GameRulesFields from './GameRulesFields.jsx';
+import { sanitizeWinPatterns } from '../utils/bingoLines.js';
+import { sanitizeTeams } from '../utils/teams.js';
 
 export default function ResetModal({
   currentGenres,
@@ -15,6 +19,8 @@ export default function ResetModal({
   currentGenrePercents,
   currentSubgenrePercents,
   currentTotalTropes,
+  currentWinPatterns,
+  currentTeams,
   onConfirm,
   onCancel,
 }) {
@@ -31,6 +37,11 @@ export default function ResetModal({
   const [totalTropes, setTotalTropes] = useState(currentTotalTropes ?? DEFAULT_TOTAL_TROPES);
   const [customTropes, setCustomTropes] = useState([]);
   const [movie, setMovie] = useState(null);
+  const [rules, setRules] = useState(() => ({
+    winPatterns: sanitizeWinPatterns(currentWinPatterns),
+    teams: sanitizeTeams(currentTeams),
+  }));
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   function ensurePercentsFor(nextGenres) {
     setGeneralPercents((prev) => {
@@ -88,15 +99,17 @@ export default function ResetModal({
             setSubgenrePercents(nextSubgenres);
           }}
         />
-        <label htmlFor="reset-total-tropes">Total unique tropes in play</label>
-        <select id="reset-total-tropes" value={totalTropes} onChange={(e) => setTotalTropes(Number(e.target.value))}>
-          {TOTAL_TROPES_OPTIONS.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
+        <DifficultyPicker id="reset-difficulty" totalTropes={totalTropes} onChange={setTotalTropes} />
         <CustomTropesEditor customTropes={customTropes} onChange={setCustomTropes} />
+        <button
+          type="button"
+          className="btn secondary-action"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((open) => !open)}
+        >
+          Win patterns &amp; teams
+        </button>
+        {advancedOpen && <GameRulesFields idPrefix="reset-rules" {...rules} onChange={setRules} />}
         <div className="claim-vote-buttons cancel-claim-btn">
           <button
             className="btn disagree"
@@ -111,6 +124,7 @@ export default function ResetModal({
                 genrePercents,
                 subgenrePercents,
                 movie,
+                rules,
               )
             }
           >

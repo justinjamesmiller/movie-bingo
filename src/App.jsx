@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GameClient } from './net/relay.js';
-import { GENRES, SUBGENRES_BY_GENRE, CENTER_INDEX } from './data/tropes.js';
+import { clearSavedSession, getSavedSession, getSavedSnapshot } from './net/gameSessionStore.js';
+import { GENRES, SUBGENRES_BY_GENRE, CENTER_INDEX } from './data/tropeSettings.js';
 import { getCompletedLines, getCompletedLineCells } from './utils/bingoLines.js';
+import { TEAM_INFO, getTeamStandings } from './utils/teams.js';
+import GameRulesModal from './components/GameRulesModal.jsx';
+import { isWakeLockSupported, useWakeLock } from './hooks/useWakeLock.js';
 import {
   isSoundMuted,
   setSoundMuted,
@@ -12,7 +15,6 @@ import {
   playGameOverSound,
   playPersonalMarkSound,
 } from './utils/sound.js';
-import { vibrate, VIBRATE_PATTERN_MARK, VIBRATE_PATTERN_BINGO, VIBRATE_PATTERN_VOTE_NEEDED } from './utils/haptics.js';
 import { clearTabAlert, setTabAlert } from './utils/tabAlert.js';
 import { blurActiveTextField } from './utils/focus.js';
 import { loadTropeDescriptions } from './data/tropeDescriptions.js';
@@ -23,8 +25,9 @@ import BingoBanner from './components/BingoBanner.jsx';
 import FinaleBanner from './components/FinaleBanner.jsx';
 import ReactionBar from './components/ReactionBar.jsx';
 import ReactionOverlay from './components/ReactionOverlay.jsx';
-import { lazyTool } from './components/lazyTool.jsx';
+import { lazyTool, preloadTools } from './components/lazyTool.jsx';
 const CustomTropeModal = lazyTool(() => import('./components/CustomTropeModal.jsx'));
+const TropeRecommendationModal = lazyTool(() => import('./components/TropeRecommendationModal.jsx'));
 import ClaimModal from './components/ClaimModal.jsx';
 const ClaimQueueModal = lazyTool(() => import('./components/ClaimQueueModal.jsx'));
 const AccessibilityModal = lazyTool(() => import('./components/AccessibilityModal.jsx'));
@@ -45,6 +48,8 @@ const JoinRequestModal = lazyTool(() => import('./components/JoinRequestModal.js
 const KickConfirmModal = lazyTool(() => import('./components/KickConfirmModal.jsx'));
 const ChangeNameModal = lazyTool(() => import('./components/ChangeNameModal.jsx'));
 const HelpModal = lazyTool(() => import('./components/HelpModal.jsx'));
+const ReportProblemModal = lazyTool(() => import('./components/ReportProblemModal.jsx'));
+const HostCaptchaModal = lazyTool(() => import('./components/HostCaptchaModal.jsx'));
 import GuidedTutorial from './components/GuidedTutorial.jsx';
 import GameMenu from './components/GameMenu.jsx';
 const InviteQrModal = lazyTool(() => import('./components/InviteQrModal.jsx'));
@@ -62,6 +67,7 @@ import BadgeAnnouncement from './components/BadgeAnnouncement.jsx';
 import { formatPlayerName } from './utils/playerName.js';
 const MarathonStandingsModal = lazyTool(() => import('./components/MarathonStandingsModal.jsx'));
 const PlayerStatsModal = lazyTool(() => import('./components/PlayerStatsModal.jsx'));
+const PlayerBoardModal = lazyTool(() => import('./components/PlayerBoardModal.jsx'));
 const StatsDashboardModal = lazyTool(() => import('./components/StatsDashboardModal.jsx'));
 const TropeAdvancedActionsModal = lazyTool(() => import('./components/TropeAdvancedActionsModal.jsx'));
 import {
@@ -72,11 +78,25 @@ import {
 } from './utils/superlatives.js';
 import { getGameTheme } from './utils/gameTheme.js';
 import { useTransientNotifications } from './hooks/useTransientNotifications.js';
+import { GameCatchUpTracker, mergeCatchUp } from './utils/gameCatchUp.js';
+import GameCatchUp from './components/GameCatchUp.jsx';
+import { useHostAccount } from './hooks/useHostAccount.js';
+import { useHostVerification } from './hooks/useHostVerification.js';
+import { getSupabaseClient } from './net/supabaseClient.js';
+import { sendProblemReport } from './net/problemReport.js';
+import { describeDiagnostics, recordDiagnostic } from './utils/diagnostics.js';
 
 const MAX_WAGERS = 5;
 const CONNECTION_LOST_GRACE_MS = 4000;
 const TUTORIAL_PREFERENCE_KEY = 'bingo-tutorial-enabled';
+const KEEP_AWAKE_KEY = 'movie-bingo-keep-awake';
 const ACCESSIBILITY_KEY = 'bingo-accessibility';
+
+function prepareGame() {
+  import('./net/relay.js').catch(() => {
+    console.warn('Could not preload the game engine. Starting a game will report any loading failure.');
+  });
+}
 
 function initialAccessibility() {
   let saved = {};
@@ -88,6 +108,14 @@ function initialAccessibility() {
   return Object.fromEntries(
     ['largeText', 'listView', 'showStateLabels', 'reduceMotion'].map((key) => [key, saved[key] === true]),
   );
+}
+
+function initialKeepAwake() {
+  try {
+    return localStorage.getItem(KEEP_AWAKE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
 }
 
 function initialTutorialPreference() {
@@ -133,7 +161,10 @@ function formatDisagreeRationales(counts) {
 }
 
 function App() {
+  const hostVerification = useHostVerification();
+  const account = useHostAccount(hostVerification.verifyHost);
   const clientRef = useRef(null);
+  const previousIdentityRef = useRef(null);
   const [screen, setScreen] = useState('landing');
   const [busy, setBusy] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('');
@@ -144,7 +175,11 @@ function App() {
   const [dismissedClaimId, setDismissedClaimId] = useState(null);
   const [expiredClaimId, setExpiredClaimId] = useState(null);
   const [pendingSubmissions, setPendingSubmissions] = useState(0);
+  const [readyPending, setReadyPending] = useState(false);
+  const [catchUp, setCatchUp] = useState(null);
+  const catchUpTrackerRef = useRef(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [tropesModalOpen, setTropesModalOpen] = useState(false);
   const [allTropesModalOpen, setAllTropesModalOpen] = useState(false);
   const [claimQueueOpen, setClaimQueueOpen] = useState(false);
@@ -155,10 +190,8 @@ function App() {
   const [manageWagersOpen, setManageWagersOpen] = useState(false);
   const [advancedGameplay, setAdvancedGameplay] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [savedSession, setSavedSession] = useState(() => GameClient.getSavedSession());
-  const [savedSessionStatus, setSavedSessionStatus] = useState(() =>
-    GameClient.getSavedSession() ? 'checking' : 'none',
-  );
+  const [savedSession, setSavedSession] = useState(getSavedSession);
+  const [savedSessionStatus, setSavedSessionStatus] = useState(() => (savedSession ? 'checking' : 'none'));
   const [joinChoice, setJoinChoice] = useState(null);
   const [joinApprovalPending, setJoinApprovalPending] = useState(false);
   const [kickTarget, setKickTarget] = useState(null);
@@ -167,6 +200,7 @@ function App() {
   const [profileProposalTarget, setProfileProposalTarget] = useState(null);
   const [hostPromotion, setHostPromotion] = useState(null);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [reportProblemOpen, setReportProblemOpen] = useState(false);
   const [tutorialEnabled, setTutorialEnabled] = useState(initialTutorialPreference);
   const [tutorialActive, setTutorialActive] = useState(false);
   const [tutorialRun, setTutorialRun] = useState(0);
@@ -182,6 +216,7 @@ function App() {
   const [inviteQrOpen, setInviteQrOpen] = useState(false);
   const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
   const [customTropeModalOpen, setCustomTropeModalOpen] = useState(false);
+  const [tropeRecommendationOpen, setTropeRecommendationOpen] = useState(false);
   const [boardSwapConfirmOpen, setBoardSwapConfirmOpen] = useState(false);
   const [tropeInfo, setTropeInfo] = useState(null);
   const [connectionStatus, setConnectionStatus] = useState('connected');
@@ -197,6 +232,7 @@ function App() {
   const [callInfoPlayer, setCallInfoPlayer] = useState(null);
   const [marathonStandingsOpen, setMarathonStandingsOpen] = useState(false);
   const [playerStatsTargetId, setPlayerStatsTargetId] = useState(null);
+  const [boardViewerPlayerId, setBoardViewerPlayerId] = useState(null);
   const [statsDashboardOpen, setStatsDashboardOpen] = useState(false);
   const [tropeAdvancedActions, setTropeAdvancedActions] = useState(null);
   const [missedCall, setMissedCall] = useState(null);
@@ -211,6 +247,19 @@ function App() {
   const bingoBannerIdRef = useRef(0);
   const finaleBannerTimeoutRef = useRef(null);
   const [theme, setTheme] = useState('dark');
+  const [keepAwake, setKeepAwake] = useState(initialKeepAwake);
+  useWakeLock(keepAwake && screen === 'game' && !!gameState && !gameState.gameOver);
+
+  function toggleKeepAwake() {
+    setKeepAwake((enabled) => {
+      try {
+        localStorage.setItem(KEEP_AWAKE_KEY, String(!enabled));
+      } catch {
+        return !enabled;
+      }
+      return !enabled;
+    });
+  }
   const players = useMemo(
     () => (gameState ? Object.values(gameState.players).sort((a, b) => a.seat - b.seat) : []),
     [gameState],
@@ -228,6 +277,17 @@ function App() {
       Promise.resolve(send()).then(finish, finish);
     } catch {
       finish();
+    }
+  }
+
+  async function handleSetReady(ready) {
+    setReadyPending(true);
+    try {
+      await clientRef.current.setReady(ready);
+    } catch (err) {
+      showToast(err.message || 'Could not update readiness. Please retry.');
+    } finally {
+      setReadyPending(false);
     }
   }
 
@@ -270,11 +330,27 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const previous = previousIdentityRef.current;
+    previousIdentityRef.current = account.identity?.id || null;
+    if (previous && previous !== previousIdentityRef.current && screen === 'game') {
+      clientRef.current?.destroy();
+      clientRef.current = null;
+      clearSavedSession();
+      setSavedSession(null);
+      setScreen('landing');
+      setGameState(null);
+      setMyId(null);
+      setError('Your sign-in changed. Sign in again or rejoin the game.');
+    }
+  }, [account.identity?.id, screen]);
+
+  useEffect(() => {
     return () => clearTimeout(finaleBannerTimeoutRef.current);
   }, []);
 
   useEffect(() => {
     function handleOffline() {
+      catchUpTrackerRef.current?.setConnected(false);
       setBrowserOffline(true);
     }
     function handleOnline() {
@@ -290,6 +366,7 @@ function App() {
 
   useEffect(() => {
     let current = true;
+    if (account.loading) return;
     if (!savedSession) {
       setSavedSessionStatus('none');
       return () => {
@@ -303,13 +380,14 @@ function App() {
       };
     }
     setSavedSessionStatus('checking');
-    GameClient.isSavedSessionActive(savedSession)
+    import('./net/relay.js')
+      .then(({ GameClient }) => (current ? GameClient.isSavedSessionActive(savedSession, account.client) : false))
       .then((active) => {
         if (!current) return;
         if (active) {
           setSavedSessionStatus('active');
         } else {
-          GameClient.clearSavedSession();
+          clearSavedSession();
           setSavedSession(null);
           setSavedSessionStatus('none');
         }
@@ -320,7 +398,7 @@ function App() {
     return () => {
       current = false;
     };
-  }, [savedSession, browserOffline]);
+  }, [savedSession, browserOffline, account.loading, account.client, account.identity?.id]);
 
   // Only surface a drop that persists -- a transient websocket blip usually
   // heals within a second or two and isn't worth alarming the table over.
@@ -330,9 +408,24 @@ function App() {
       setConnectionLost(false);
       return undefined;
     }
-    const timer = setTimeout(() => setConnectionLost(true), CONNECTION_LOST_GRACE_MS);
+    const timer = setTimeout(() => {
+      setConnectionLost(true);
+      recordDiagnostic('Connection-lost banner shown');
+    }, CONNECTION_LOST_GRACE_MS);
     return () => clearTimeout(timer);
   }, [connectionStatus, browserOffline]);
+
+  useEffect(() => {
+    recordDiagnostic('App opened');
+    const onVisibilityChange = () =>
+      recordDiagnostic(document.visibilityState === 'hidden' ? 'App hidden' : 'App visible');
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  useEffect(() => {
+    if (error) recordDiagnostic(`Error: ${error}`);
+  }, [error]);
 
   useEffect(() => {
     setTutorialActive(tutorialEnabled && screen === 'game' && !gameState?.gameOver);
@@ -364,7 +457,7 @@ function App() {
     if (!gameState || !myId) return;
     const me = gameState.players[myId];
     if (!me) return;
-    setHighlightedCells(getCompletedLineCells(me.marked));
+    setHighlightedCells(getCompletedLineCells(me.marked, gameState.winPatterns));
   }, [gameState, myId]);
 
   useEffect(() => {
@@ -389,7 +482,6 @@ function App() {
       !Object.prototype.hasOwnProperty.call(pending.votes, myId);
     if (claimId && claimId !== prevClaimIdRef.current && needsMyVote) {
       playNewClaimSound();
-      vibrate(VIBRATE_PATTERN_VOTE_NEEDED);
     }
     prevClaimIdRef.current = claimId;
   }, [gameState?.pendingClaim?.claimId, myId, expiredClaimId]);
@@ -401,7 +493,6 @@ function App() {
     const requesterId = amHost ? state?.pendingJoinRequest?.id || null : null;
     if (requesterId && requesterId !== prevJoinRequestIdRef.current) {
       playNewClaimSound();
-      vibrate(VIBRATE_PATTERN_VOTE_NEEDED);
     }
     prevJoinRequestIdRef.current = requesterId;
   }, [gameState, myId]);
@@ -428,6 +519,13 @@ function App() {
     if (gameState) loadTropeDescriptions().catch(() => {});
   }, [!gameState]);
 
+  // Download the menu windows once the game has settled, so each opens without a loading step.
+  useEffect(() => {
+    if (!gameState || navigator.connection?.saveData) return;
+    const timer = setTimeout(preloadTools, 2000);
+    return () => clearTimeout(timer);
+  }, [!gameState]);
+
   function toggleSoundMuted() {
     const next = !soundMuted;
     setSoundMuted(next);
@@ -438,9 +536,40 @@ function App() {
     clientRef.current.sendReaction(emoji);
   }
 
-  function handleSubmitCustomTrope(text, sceneContext) {
-    dispatchWithPendingStatus(() => clientRef.current.proposeCustomTrope(text, sceneContext));
+  function handleSubmitCustomTrope(text, sceneContext, replaceText, poolOnly = false) {
+    dispatchWithPendingStatus(() =>
+      poolOnly || !gameState.started
+        ? clientRef.current.proposeCustomTrope(text, sceneContext, replaceText, true)
+        : clientRef.current.proposeCustomTrope(text, sceneContext, replaceText),
+    );
     setCustomTropeModalOpen(false);
+  }
+
+  async function handleRecommendTropes(text, email, submissionId, part) {
+    if (!clientRef.current) throw new Error('Join a game before sending recommendations.');
+    await clientRef.current.recommendPermanentTropes(text, email, submissionId, part);
+  }
+
+  async function handleReportProblem(text, email, details) {
+    const seat = gameState ? { code: gameState.code, myId } : savedSession;
+    await sendProblemReport({
+      text,
+      details,
+      ...(email && { email }),
+      ...(seat?.code && seat.myId && { code: seat.code, playerId: seat.myId }),
+    });
+  }
+
+  function renderReportProblemModal() {
+    return (
+      reportProblemOpen && (
+        <ReportProblemModal
+          details={() => describeDiagnostics({ connectionStatus, gameState, myId })}
+          onSubmit={handleReportProblem}
+          onClose={() => setReportProblemOpen(false)}
+        />
+      )
+    );
   }
 
   async function handleCopyInviteLink() {
@@ -524,18 +653,35 @@ function App() {
     handleLeaveGame();
   }
 
-  function makeClient() {
+  async function makeClient(requestId, previousSnapshot = null) {
+    const [{ GameClient }, supabase] = await Promise.all([
+      import('./net/relay.js'),
+      account.client || getSupabaseClient().catch(() => undefined),
+    ]);
+    if (loadingRequestRef.current !== requestId) throw new Error('Game request cancelled.');
+    const catchUpTracker = new GameCatchUpTracker(previousSnapshot?.state, previousSnapshot?.playerId);
+    catchUpTrackerRef.current = catchUpTracker;
+    setCatchUp(null);
+    setBoardViewerPlayerId(null);
     const badgeTracker = createBadgeAchievementTracker();
     setBadgeAnnouncements([]);
     let previousBingoCounts = null;
     let previousBingoCode = null;
+    let previousRulesKey = null;
     const client = new GameClient({
+      supabase,
       onState: (state, id) => {
+        const summary = catchUpTracker.update(state, id);
+        if (summary) setCatchUp((previous) => mergeCatchUp(previous, summary));
         let visibleState = state;
         const pendingWagers = pregameWagersRef.current;
         if (pendingWagers?.code === state.code && pendingWagers.playerId === id && !state.started) {
           const authoritative = state.players[id]?.wagered || [];
-          if (
+          const board = state.players[id]?.board;
+          if (!board || board.some((text, index) => text !== pendingWagers.board[index])) {
+            pregameWagersRef.current = null;
+            pregameWagerRequestRef.current += 1;
+          } else if (
             authoritative.length === pendingWagers.indices.length &&
             authoritative.every((index, position) => index === pendingWagers.indices[position])
           ) {
@@ -557,11 +703,16 @@ function App() {
         const nextCounts = Object.fromEntries(
           Object.entries(visibleState.players).map(([playerId, player]) => [
             playerId,
-            getCompletedLines(player.marked).length,
+            getCompletedLines(player.marked, visibleState.winPatterns).length,
           ]),
         );
+        const rulesKey = JSON.stringify([
+          visibleState.winPatterns,
+          visibleState.teams,
+          visibleState.seatOrder.map((playerId) => visibleState.players[playerId]?.team),
+        ]);
         const completions =
-          previousBingoCounts && previousBingoCode === state.code
+          previousBingoCounts && previousBingoCode === state.code && previousRulesKey === rulesKey
             ? visibleState.seatOrder
                 .map((playerId) => ({ playerId, player: visibleState.players[playerId], count: nextCounts[playerId] }))
                 .filter(({ playerId, player, count }) => player && count > (previousBingoCounts[playerId] ?? count))
@@ -569,15 +720,20 @@ function App() {
         const completion = completions.find((event) => event.playerId === id) || completions[0];
         previousBingoCounts = nextCounts;
         previousBingoCode = visibleState.code;
+        previousRulesKey = rulesKey;
         if (completion) {
-          const name = completion.playerId === id ? '' : ` for ${formatPlayerName(completion.player)}`;
+          const team = visibleState.teams?.mode === 'shared' && TEAM_INFO[completion.player.team];
+          const name = team
+            ? ` for ${team.name}`
+            : completion.playerId === id
+              ? ''
+              : ` for ${formatPlayerName(completion.player)}`;
           bingoBannerIdRef.current += 1;
           setBingoBanner({
             id: bingoBannerIdRef.current,
             message: `🎉 BINGO${name}!${completion.count > 1 ? ` (${completion.count} lines!)` : ''}`,
           });
           playBingoSound();
-          if (completion.playerId === id) vibrate(VIBRATE_PATTERN_BINGO);
           clearTimeout(bingoBannerTimeoutRef.current);
           bingoBannerTimeoutRef.current = setTimeout(() => setBingoBanner(null), 4000);
         }
@@ -597,7 +753,8 @@ function App() {
           const replace = evt.kind === 'replace';
           const wagerChange = evt.kind === 'wagerChange';
           const reroll = evt.kind === 'reroll';
-          const mark = evt.kind === 'mark';
+          const rules = evt.kind === 'rules';
+          const mark = evt.kind === 'mark' && !evt.poolOnly;
           const state = gameStateRef.current;
           const me = state && myIdRef.current ? state.players[myIdRef.current] : null;
           const affectsMe = mark && !!me && (evt.byId === myIdRef.current || me.board.includes(evt.text));
@@ -607,28 +764,36 @@ function App() {
             const approvedByText = formatApprovedBy(evt.approvedBy);
             if (mark && affectsMe) {
               playPersonalMarkSound();
-              vibrate(VIBRATE_PATTERN_MARK);
             } else {
               playApprovedSound();
             }
             if (replace) {
               showToast(
-                evt.wagerFreed
-                  ? `✅ "${evt.text}" was approved for replacement.${approvedByText} Your wager will be freed when the proposer confirms a new trope.`
-                  : `✅ "${evt.text}" was approved for replacement.${approvedByText}`,
+                evt.replacementText
+                  ? `✅ "${evt.text}" was replaced with "${evt.replacementText}", which starts unmarked.${approvedByText}${evt.wagerFreed ? ' Your wager on the old trope was freed.' : ''}`
+                  : evt.wagerFreed
+                    ? `✅ "${evt.text}" was approved for replacement.${approvedByText} Your wager will be freed when the proposer confirms a new trope.`
+                    : `✅ "${evt.text}" was approved for replacement.${approvedByText}`,
               );
-              if (evt.wagerFreed) setManageWagersOpen(true);
+              if (evt.wagerFreed && state?.started) setManageWagersOpen(true);
             } else if (wagerChange) {
               showToast(`✅ Wager changes approved!${approvedByText}`);
+            } else if (rules) {
+              showToast(`✅ The rules changed. ${evt.text}.${approvedByText}`);
+              if (evt.wagerFreed && state?.started) setManageWagersOpen(true);
             } else if (reroll) {
               showToast(
                 evt.byId === myIdRef.current
                   ? `🔀 Approved — here is your fresh board!${approvedByText}`
                   : `🔀 A player was dealt a fresh board.${approvedByText}`,
               );
-              if (evt.wagerFreed) setManageWagersOpen(true);
-            } else if (mark && evt.custom) {
-              showToast(`📝 Custom trope "${evt.text}" was approved and added!${approvedByText}`);
+              if (evt.wagerFreed && state?.started) setManageWagersOpen(true);
+            } else if (evt.kind === 'mark' && evt.custom) {
+              showToast(
+                evt.poolOnly
+                  ? `📝 Custom trope "${evt.text}" was added to the pool unmarked.${approvedByText}`
+                  : `📝 Custom trope "${evt.text}" was approved and added!${approvedByText}`,
+              );
             } else {
               showToast(
                 undo
@@ -643,7 +808,11 @@ function App() {
                 ? '❌ The proposed wager changes did not reach majority agreement.'
                 : reroll
                   ? '❌ The request for a fresh board did not reach majority agreement.'
-                  : `❌ "${evt.text}" did not reach majority agreement.${formatDisagreeRationales(evt.disagreeRationaleCounts)}`,
+                  : rules
+                    ? '❌ The rule change did not reach majority agreement.'
+                    : evt.replacementText
+                      ? `❌ Replacing "${evt.text}" with "${evt.replacementText}" did not reach majority agreement.${formatDisagreeRationales(evt.disagreeRationaleCounts)}`
+                      : `❌ "${evt.text}" did not reach majority agreement.${formatDisagreeRationales(evt.disagreeRationaleCounts)}`,
             );
           }
         } else if (evt.type === 'proposalRejected') {
@@ -651,6 +820,7 @@ function App() {
         } else if (evt.type === 'stateConflict') {
           showToast('A newer game update was saved first. Your change was not saved; please retry.');
         } else if (evt.type === 'relayError') {
+          recordDiagnostic(`Server error: ${evt.message || 'update rejected'}`);
           showToast(evt.message || 'The secure game relay rejected an update.');
         } else if (evt.type === 'reaction') {
           const state = gameStateRef.current;
@@ -670,6 +840,8 @@ function App() {
         } else if (evt.type === 'hostAdded') {
           setHostPromotion({ byName: evt.byName, byAvatar: evt.byAvatar });
         } else if (evt.type === 'gameReset') {
+          catchUpTracker.reset();
+          setCatchUp(null);
           setMissedCall(null);
           showToast('The host reset the game — new boards have been dealt.');
           setGameOverModalOpen(false);
@@ -685,7 +857,7 @@ function App() {
           showToast('🏁 The game has ended — check out the recap!');
           setGameOverModalOpen(true);
         } else if (evt.type === 'gameResumed') {
-          setSavedSession(GameClient.getSavedSession());
+          setSavedSession(getSavedSession());
           setFinaleBanner(false);
           clearTimeout(finaleBannerTimeoutRef.current);
           showToast('▶️ The game was resumed — after-credits tropes are back in play.');
@@ -699,10 +871,13 @@ function App() {
           setSavedSession(null);
           setError('This game session expired while everyone was away.');
           setConnectionStatus('connected');
-        } else if (evt.type === 'replacementResolved' && evt.wagerFreed) {
+        } else if (evt.type === 'replacementResolved' && evt.wagerFreed && gameStateRef.current?.started) {
           setManageWagersOpen(true);
         } else if (evt.type === 'connectionStatus') {
+          const summary = catchUpTracker.setConnected(evt.status === 'connected' && navigator.onLine);
+          if (summary) setCatchUp((previous) => mergeCatchUp(previous, summary));
           setConnectionStatus(evt.status);
+          recordDiagnostic(evt.status === 'connected' ? 'Connected' : 'Disconnected');
           if (evt.status === 'connected') setReconnectCancelled(false);
         } else if (evt.type === 'reconnectCancelled') {
           setReconnectCancelled(true);
@@ -752,6 +927,7 @@ function App() {
     subgenrePercents,
     movie,
     hostRecoveryPassword,
+    rules,
   ) {
     blurActiveTextField();
     const requestId = ++loadingRequestRef.current;
@@ -760,7 +936,9 @@ function App() {
     setLoadingMessage('Creating game...');
     setBusy(true);
     try {
-      const client = makeClient();
+      await hostVerification.verifyHost();
+      if (loadingRequestRef.current !== requestId) return;
+      const client = await makeClient(requestId);
       await client.hostGame(
         name,
         genres,
@@ -773,6 +951,7 @@ function App() {
         subgenrePercents,
         movie,
         hostRecoveryPassword,
+        rules,
       );
       if (loadingRequestRef.current !== requestId) return;
       blurActiveTextField();
@@ -780,7 +959,7 @@ function App() {
     } catch (err) {
       if (loadingRequestRef.current !== requestId) return;
       discardClient();
-      setSavedSession(GameClient.getSavedSession());
+      setSavedSession(getSavedSession());
       setError(err.message || 'Could not host a game.');
     } finally {
       if (loadingRequestRef.current === requestId) {
@@ -797,12 +976,13 @@ function App() {
       setError('Enter the 4-character game code.');
       return;
     }
+
     blurActiveTextField();
     const requestId = ++loadingRequestRef.current;
     setLoadingMessage('Joining game...');
     setBusy(true);
     try {
-      const client = makeClient();
+      const client = await makeClient(requestId);
       const result = await client.joinGame(code, name, hostRecoveryPassword);
       if (loadingRequestRef.current !== requestId) return;
       if (result.needsChoice) {
@@ -817,6 +997,28 @@ function App() {
       if (loadingRequestRef.current !== requestId) return;
       discardClient();
       setError(err.message || 'Could not join that game.');
+    } finally {
+      if (loadingRequestRef.current === requestId) {
+        setBusy(false);
+        setLoadingMessage('');
+      }
+    }
+  }
+
+  async function handleResumeHostedGame(code) {
+    const requestId = ++loadingRequestRef.current;
+    setError('');
+    setLoadingMessage('Restoring your hosted game...');
+    setBusy(true);
+    try {
+      const client = await makeClient(requestId);
+      await client.resumeHostedGame(code);
+      if (loadingRequestRef.current !== requestId) return;
+      setScreen('game');
+    } catch (failure) {
+      if (loadingRequestRef.current !== requestId) return;
+      discardClient();
+      setError(failure.message || 'Could not resume your hosted game.');
     } finally {
       if (loadingRequestRef.current === requestId) {
         setBusy(false);
@@ -893,7 +1095,12 @@ function App() {
     setLoadingMessage('Reconnecting to game...');
     setBusy(true);
     try {
-      const client = makeClient();
+      const saved = getSavedSession();
+      const previousSnapshot = saved ? getSavedSnapshot(saved.code) : null;
+      const client = await makeClient(
+        requestId,
+        previousSnapshot ? { state: previousSnapshot.state, playerId: saved.myId } : null,
+      );
       await client.rejoinGame();
       if (loadingRequestRef.current !== requestId) return;
       blurActiveTextField();
@@ -902,7 +1109,7 @@ function App() {
       if (loadingRequestRef.current !== requestId) return;
       discardClient();
       setError(err.message || 'Could not reconnect to that game.');
-      setSavedSession(GameClient.getSavedSession());
+      setSavedSession(getSavedSession());
     } finally {
       if (loadingRequestRef.current === requestId) {
         setBusy(false);
@@ -913,6 +1120,7 @@ function App() {
 
   function handleCancelLoading() {
     loadingRequestRef.current++;
+    hostVerification.cancel();
     discardClient();
     setBusy(false);
     setLoadingMessage('');
@@ -970,7 +1178,7 @@ function App() {
       }
       next.push(index);
     }
-    pregameWagersRef.current = { code: gameState.code, playerId: myId, indices: next };
+    pregameWagersRef.current = { code: gameState.code, playerId: myId, indices: next, board: [...me.board] };
     const optimistic = {
       ...gameState,
       players: { ...gameState.players, [myId]: { ...me, wagered: next } },
@@ -988,7 +1196,7 @@ function App() {
       }
     };
     try {
-      Promise.resolve(clientRef.current.setWager(next)).then(reconcile, () => reconcile(null));
+      Promise.resolve(clientRef.current.setWager(next, me.board)).then(reconcile, () => reconcile(null));
     } catch {
       reconcile(null);
     }
@@ -1090,6 +1298,7 @@ function App() {
     genrePercents,
     subgenrePercents,
     movie,
+    rules,
   ) {
     setResetModalOpen(false);
     clientRef.current.resetGame(
@@ -1102,7 +1311,13 @@ function App() {
       genrePercents,
       subgenrePercents,
       movie,
+      rules,
     );
+  }
+
+  function handleUpdateRules(rules) {
+    setRulesModalOpen(false);
+    clientRef.current.updateRules(rules);
   }
 
   function handleChallenge(text, sceneContext) {
@@ -1115,10 +1330,8 @@ function App() {
     setReplaceProposal({ text });
   }
 
-  function handleConfirmReplace(genre, subgenre, sceneContext) {
-    dispatchWithPendingStatus(() =>
-      clientRef.current.proposeReplace(replaceProposal.text, genre, subgenre, sceneContext),
-    );
+  function handleConfirmReplace(genre, subgenre) {
+    dispatchWithPendingStatus(() => clientRef.current.proposeReplace(replaceProposal.text, genre, subgenre));
     setReplaceProposal(null);
     setTropeInfo(null);
   }
@@ -1271,10 +1484,21 @@ function App() {
             <button className="icon-btn" onClick={() => setHelpModalOpen(true)} aria-label="Help" title="Help">
               ❓
             </button>
+            <button
+              className="icon-btn"
+              onClick={() => setReportProblemOpen(true)}
+              aria-label="Report a problem"
+              title="Report a problem"
+            >
+              🐞
+            </button>
           </div>
         </header>
         <main id="app">
           <Landing
+            account={account}
+            onPrepareGame={prepareGame}
+            onResumeHostGame={handleResumeHostedGame}
             onHost={handleHost}
             onJoin={handleJoin}
             error={error}
@@ -1299,6 +1523,10 @@ function App() {
         )}
         {joinApprovalPending && <JoinPendingModal onCancel={handleCancelJoinApproval} />}
         {helpModalOpen && <HelpModal onClose={() => setHelpModalOpen(false)} />}
+        {renderReportProblemModal()}
+        {hostVerification.challenge && (
+          <HostCaptchaModal onSubmit={hostVerification.submit} onClose={hostVerification.cancel} />
+        )}
       </>
     );
   }
@@ -1324,7 +1552,10 @@ function App() {
         callers.map((caller) => players.find((player) => player.id === caller.id) || caller),
       ]),
   );
-  const bingoCounts = Object.fromEntries(players.map((p) => [p.id, getCompletedLines(p.marked).length]));
+  const bingoCounts = Object.fromEntries(
+    players.map((p) => [p.id, getCompletedLines(p.marked, gameState.winPatterns).length]),
+  );
+  const teamStandings = getTeamStandings(players, gameState.teams, bingoCounts);
   const hostIds = gameState.hostIds?.length ? gameState.hostIds : [gameState.seatOrder[0]];
   const isHost = hostIds.includes(myId);
   const genreLabels = gameState.genres.map((id) => GENRES.find((g) => g.id === id)?.label || id).join(', ');
@@ -1377,6 +1608,14 @@ function App() {
             <button className="icon-btn" onClick={() => setHelpModalOpen(true)} aria-label="Help" title="Help">
               ❓
             </button>
+            <button
+              className="icon-btn"
+              onClick={() => setReportProblemOpen(true)}
+              aria-label="Report a problem"
+              title="Report a problem"
+            >
+              🐞
+            </button>
           </div>
         </header>
       )}
@@ -1385,6 +1624,7 @@ function App() {
       <ReactionOverlay reactions={reactions} />
       <main id="app" className={focusMode ? 'focus-mode' : ''}>
         <section className="screen-game">
+          <GameCatchUp summary={catchUp} onDismiss={() => setCatchUp(null)} />
           {gameState.pendingClaim?.claimId === dismissedClaimId &&
             gameState.pendingClaim.claimId !== expiredClaimId &&
             !gameState.gameOver && (
@@ -1440,11 +1680,14 @@ function App() {
                 onResignHost={handleResignHost}
                 hostCount={hostIds.length}
                 onResetGame={handleResetGame}
+                onEditRules={() => setRulesModalOpen(true)}
                 onEndGame={() => setEndGameConfirmOpen(true)}
                 onResumeGame={handleResumeGame}
                 onConfigureSession={() => setSessionLifetimeModalOpen(true)}
                 onSetHostRecoveryPassword={
-                  isHost && myId === gameState.seatOrder[0] ? () => setHostRecoveryPasswordOpen(true) : undefined
+                  isHost && myId === gameState.seatOrder[0] && !gameState.accountHosted
+                    ? () => setHostRecoveryPasswordOpen(true)
+                    : undefined
                 }
                 onViewRecap={() => setGameOverModalOpen(true)}
                 onLeaveGame={() => setLeaveConfirmOpen(true)}
@@ -1453,12 +1696,15 @@ function App() {
                 advancedGameplay={advancedGameplay}
                 onToggleAdvancedGameplay={() => setAdvancedGameplay((enabled) => !enabled)}
                 onSubmitCustomTrope={() => setCustomTropeModalOpen(true)}
+                onRecommendTropes={() => setTropeRecommendationOpen(true)}
                 onRequestBoardSwap={handleRequestBoardSwap}
                 onShowMarathonStandings={() => setMarathonStandingsOpen(true)}
                 onShowStatsDashboard={() => setStatsDashboardOpen(true)}
                 queueCount={gameState.claimQueue?.length || 0}
                 onShowClaimQueue={() => setClaimQueueOpen(true)}
                 onAccessibility={() => setAccessibilityOpen(true)}
+                keepAwake={keepAwake}
+                onToggleKeepAwake={isWakeLockSupported() ? toggleKeepAwake : undefined}
                 theme={theme}
                 onToggleTheme={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
                 tutorialActive={tutorialActive}
@@ -1481,6 +1727,9 @@ function App() {
                 maxWagers={MAX_WAGERS}
                 started={gameState.started}
                 bingoCounts={bingoCounts}
+                onSetReady={handleSetReady}
+                readyPending={readyPending}
+                connected={connectionStatus === 'connected' && !browserOffline}
                 onKick={handleKickPlayer}
                 onEditSelf={() => handleManagePlayer(me)}
                 onManagePlayer={handleManagePlayer}
@@ -1489,6 +1738,9 @@ function App() {
                 onCallScoreClick={setCallInfoPlayer}
                 latestAwards={latestPlayerAwards}
                 onAwardClick={(player, award) => setSuperlativeInfo({ playerId: player.id, awardId: award.id })}
+                teams={gameState.teams}
+                teamStandings={teamStandings}
+                onSetTeam={(playerId, team) => clientRef.current.setTeam(playerId, team)}
               />
             )}
             <div className="board-wrap" data-tutorial="board">
@@ -1534,6 +1786,7 @@ function App() {
       </main>
 
       <ClaimModal
+        started={gameState.started}
         pendingClaim={
           gameState.pendingClaim?.claimId !== dismissedClaimId &&
           gameState.pendingClaim?.claimId !== expiredClaimId &&
@@ -1573,8 +1826,21 @@ function App() {
           currentGenrePercents={gameState.genrePercents}
           currentSubgenrePercents={gameState.subgenrePercents}
           currentTotalTropes={gameState.totalTropes}
+          currentWinPatterns={gameState.winPatterns}
+          currentTeams={gameState.teams}
           onConfirm={handleConfirmReset}
           onCancel={() => setResetModalOpen(false)}
+        />
+      )}
+
+      {rulesModalOpen && isHost && (
+        <GameRulesModal
+          winPatterns={gameState.winPatterns}
+          teams={gameState.teams}
+          started={gameState.started}
+          busy={!!gameState.pendingClaim || !!gameState.pendingReplacement}
+          onConfirm={handleUpdateRules}
+          onCancel={() => setRulesModalOpen(false)}
         />
       )}
 
@@ -1664,6 +1930,21 @@ function App() {
         />
       )}
 
+      {boardViewerPlayerId && (
+        <PlayerBoardModal
+          players={players}
+          initialPlayerId={boardViewerPlayerId}
+          calls={gameState.calls}
+          callStats={gameState.callStats}
+          callersByText={callersByText}
+          successfulCallersByText={successfulCallersByText}
+          freeSpace={gameState.freeSpace}
+          listView={accessibility.listView}
+          showStateLabels={accessibility.showStateLabels}
+          winPatterns={gameState.winPatterns}
+          onClose={() => setBoardViewerPlayerId(null)}
+        />
+      )}
       {managedPlayer && (
         <PlayerManagementModal
           player={managedPlayer}
@@ -1697,6 +1978,10 @@ function App() {
           }}
           onViewStats={() => {
             setPlayerStatsTargetId(managedPlayer.id);
+            setManagedPlayer(null);
+          }}
+          onViewBoard={() => {
+            setBoardViewerPlayerId(managedPlayer.id);
             setManagedPlayer(null);
           }}
           onCancel={() => setManagedPlayer(null)}
@@ -1757,7 +2042,12 @@ function App() {
           marathon={gameState.marathon}
           freeSpace={gameState.freeSpace}
           callStats={gameState.callStats?.[playerStatsTarget.id]}
+          winPatterns={gameState.winPatterns}
           onCallScoreClick={setCallInfoPlayer}
+          onViewBoard={() => {
+            setBoardViewerPlayerId(playerStatsTarget.id);
+            setPlayerStatsTargetId(null);
+          }}
           onClose={() => setPlayerStatsTargetId(null)}
         />
       )}
@@ -1768,6 +2058,7 @@ function App() {
           acceptedTropes={gameState.acceptedTropes}
           freeSpace={gameState.freeSpace}
           callStats={gameState.callStats}
+          winPatterns={gameState.winPatterns}
           onCallScoreClick={setCallInfoPlayer}
           onClose={() => setStatsDashboardOpen(false)}
         />
@@ -1782,6 +2073,17 @@ function App() {
           callStats={gameState.callStats}
           movie={gameState.movie}
           isHost={isHost}
+          teamStandings={teamStandings}
+          board={me.board}
+          marked={me.marked}
+          onPlayAgain={
+            isHost
+              ? () => {
+                  setGameOverModalOpen(false);
+                  handleResetGame();
+                }
+              : undefined
+          }
           onMovieClick={() => setMovieIdentityModalOpen(true)}
           awards={playerAwards}
           latestAwards={latestPlayerAwards}
@@ -1899,9 +2201,16 @@ function App() {
       {customTropeModalOpen && (
         <CustomTropeModal
           playerCount={activePlayerCount}
+          started={gameState.started}
+          tropePool={gameState.tropePool}
+          acceptedTropes={gameState.acceptedTropes}
           onSubmit={handleSubmitCustomTrope}
           onCancel={() => setCustomTropeModalOpen(false)}
         />
+      )}
+
+      {tropeRecommendationOpen && (
+        <TropeRecommendationModal onSubmit={handleRecommendTropes} onClose={() => setTropeRecommendationOpen(false)} />
       )}
 
       {tropeInfo && (
@@ -1942,9 +2251,11 @@ function App() {
         <ConfirmModal
           title={activePlayerCount === 1 ? 'Swap for a fresh board?' : 'Ask for a fresh board?'}
           message={
-            activePlayerCount === 1
-              ? 'This re-deals your 25 spaces from the same trope pool. Tropes already accepted stay marked, and your current wagers are cleared so you can re-place them.'
-              : 'The other players vote on this. If they agree, your 25 spaces are re-dealt from the same trope pool — tropes the group already accepted stay marked, and your current wagers are cleared so you can re-place them.'
+            !gameState.started
+              ? `Your 25 spaces will be re-dealt from the same trope pool. Your wagers and ready status will be cleared so you can review your new board. ${activePlayerCount === 1 ? 'Playing alone, this applies immediately.' : 'The other players vote on this.'}`
+              : activePlayerCount === 1
+                ? 'This re-deals your 25 spaces from the same trope pool. Tropes already accepted stay marked, and your current wagers are cleared so you can re-place them.'
+                : 'The other players vote on this. If they agree, your 25 spaces are re-dealt from the same trope pool — tropes the group already accepted stay marked, and your current wagers are cleared so you can re-place them.'
           }
           confirmLabel={activePlayerCount === 1 ? '🔀 Confirm' : '🔀 Ask the group'}
           onConfirm={handleConfirmBoardSwap}
@@ -1953,6 +2264,10 @@ function App() {
       )}
 
       {helpModalOpen && <HelpModal onClose={() => setHelpModalOpen(false)} />}
+      {renderReportProblemModal()}
+      {hostVerification.challenge && (
+        <HostCaptchaModal onSubmit={hostVerification.submit} onClose={hostVerification.cancel} />
+      )}
 
       {tutorialEnabled && tutorialActive && !gameState.gameOver && (
         <GuidedTutorial

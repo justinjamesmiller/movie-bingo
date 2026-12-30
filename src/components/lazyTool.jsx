@@ -1,15 +1,28 @@
 import { Component, lazy, Suspense } from 'react';
 import ModalShell from './ModalShell.jsx';
 
+const preloaders = [];
+
+export function preloadTools() {
+  return Promise.all(preloaders.map((preload) => preload().catch(() => {})));
+}
+
 export function lazyTool(load) {
-  let Tool = lazy(load);
+  let loaded;
+  preloaders.push(async () => {
+    loaded = await load();
+  });
+  // A preloaded module resolves synchronously, so React never shows the loading fallback for it.
+  // oxlint-disable-next-line unicorn/no-thenable
+  const loader = () => (loaded ? { then: (resolve) => resolve(loaded) } : load());
+  let Tool = lazy(loader);
   class ToolBoundary extends Component {
     state = { failed: false };
     static getDerivedStateFromError() {
       return { failed: true };
     }
     retry = () => {
-      Tool = lazy(load);
+      Tool = lazy(loader);
       this.setState({ failed: false });
     };
     render() {

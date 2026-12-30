@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import PlayersPanel from './PlayersPanel.jsx';
 
 const players = [
-  { id: 'p1', name: 'Alice', avatar: '🎬', connected: true, wagered: [0, 1, 2, 3, 4], marked: [0, 2] },
+  { id: 'p1', name: 'Alice', avatar: '🎬', connected: true, ready: true, wagered: [0, 1, 2, 3, 4], marked: [0, 2] },
   { id: 'p2', name: 'Bob', avatar: '🍿', connected: false, wagered: [1], marked: [] },
 ];
 
@@ -43,6 +43,23 @@ describe('PlayersPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(onKick).toHaveBeenCalledWith('p2', 'Bob');
+  });
+
+  it('uses explicit readiness independently of wagers and lets players change it', () => {
+    const onSetReady = vi.fn();
+    renderPanel({ players: [{ ...players[0], ready: false }, players[1]], onSetReady });
+    expect(screen.getByText('0 / 2 players ready')).toBeInTheDocument();
+    expect(screen.queryByText('READY')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: "I'm ready" }));
+    expect(onSetReady).toHaveBeenCalledWith(true);
+  });
+
+  it('does not count disconnected players as ready or offer readiness during play', () => {
+    const view = renderPanel({ players: [{ ...players[0], connected: false }, players[1]] });
+    expect(screen.getByText('0 / 2 players ready')).toBeInTheDocument();
+    view.rerender(<PlayersPanel players={players} myId="p1" started bingoCounts={{}} />);
+    expect(screen.queryByRole('button', { name: 'Not ready' })).toBeNull();
+    expect(screen.queryByText('READY')).toBeNull();
   });
 
   it('shows wager guidance by default before play', () => {

@@ -1,6 +1,5 @@
 // Flashes the browser tab title while the group is waiting on this player.
-// This is the cross-platform stand-in for a buzz: iOS Safari has no vibration
-// API at all, and on any platform the tab is often not the one in focus.
+// Keeps the reminder visible even when another tab is in focus.
 const FLASH_INTERVAL_MS = 1000;
 
 const baseTitle = typeof document === 'undefined' ? '' : document.title;

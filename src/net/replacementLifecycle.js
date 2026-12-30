@@ -65,6 +65,7 @@ export class ReplacementLifecycle {
       if (index === -1) continue;
       if (player.wagered.includes(index)) wagerFreedIds.push(player.id);
       player.board[index] = newText;
+      if (!state.started) player.ready = false;
       player.wagered = player.wagered.filter((wageredIndex) => wageredIndex !== index);
       player.marked = player.marked.filter((markedIndex) => markedIndex !== index);
       if (state.acceptedTropes.includes(newText)) player.marked.push(index);
@@ -75,11 +76,15 @@ export class ReplacementLifecycle {
         delete state.calls[playerId];
       }
     }
-    if (!state.tropePool.includes(newText)) state.tropePool.push(newText);
+    if (replacement.removeOldFromPool) {
+      state.tropePool = state.tropePool.map((text) => (text === replacement.oldText ? newText : text));
+    } else if (!state.tropePool.includes(newText)) state.tropePool.push(newText);
     state.acceptedTropes = state.acceptedTropes.filter((text) => text !== replacement.oldText);
     delete state.acceptedTropeProposers?.[replacement.oldText];
     delete state.acceptedCalls?.[replacement.oldText];
-    this.context.logActivity(`🔁 "${replacement.oldText}" was swapped out for "${newText}".`);
+    this.context.logActivity(
+      `🔁 "${replacement.oldText}" was swapped out for "${newText}"${replacement.custom ? ' as an unmarked custom trope' : ''}.${replacement.approvedByText || ''}`,
+    );
     return wagerFreedIds;
   }
 }

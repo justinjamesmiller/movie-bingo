@@ -21,4 +21,16 @@ describe('GenreSubgenrePicker', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Slasher' }));
     expect(onChange).toHaveBeenLastCalledWith(['horror'], [{ genre: 'horror', subgenre: 'slasher' }]);
   });
+
+  it('shows holiday-specific sub-genres when Holiday is selected', () => {
+    const onChange = vi.fn();
+    render(<GenreSubgenrePicker genres={['holiday']} subgenreSelections={[]} onChange={onChange} />);
+
+    expect(screen.getByRole('checkbox', { name: 'Holiday' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Christmas' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Halloween' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: "Valentine's Day" })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: "New Year's Eve / Day" })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Lunar New Year' })).toBeInTheDocument();
+  });
 });

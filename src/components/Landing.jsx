@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { GENRES, DEFAULT_GENERAL_PERCENT, TOTAL_TROPES_OPTIONS, DEFAULT_TOTAL_TROPES } from '../data/tropes.js';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { GENRES, DEFAULT_GENERAL_PERCENT, DEFAULT_TOTAL_TROPES } from '../data/tropeSettings.js';
 import MovieLookup from './MovieLookup.jsx';
 import GenreSubgenrePicker from './GenreSubgenrePicker.jsx';
 import GeneralPercentSliders from './GeneralPercentSliders.jsx';
@@ -8,8 +8,13 @@ import { balancedRatios } from '../utils/ratios.js';
 import { formatPlayerName } from '../utils/playerName.js';
 import ModalShell from './ModalShell.jsx';
 import ErrorModal from './ErrorModal.jsx';
+import DifficultyPicker from './DifficultyPicker.jsx';
+import GameRulesFields from './GameRulesFields.jsx';
+
+const HostAccountPanel = lazy(() => import('./HostAccountPanel.jsx'));
 
 export default function Landing({
+  onPrepareGame,
   onHost,
   onJoin,
   error,
@@ -19,6 +24,8 @@ export default function Landing({
   onCancelLoading,
   savedSession,
   onRejoin,
+  account,
+  onResumeHostGame,
 }) {
   const [hostName, setHostName] = useState('');
   const [hostRecoveryPassword, setHostRecoveryPassword] = useState('');
@@ -34,6 +41,7 @@ export default function Landing({
   const [hostTotalTropes, setHostTotalTropes] = useState(DEFAULT_TOTAL_TROPES);
   const [hostCustomTropes, setHostCustomTropes] = useState([]);
   const [hostMovie, setHostMovie] = useState(null);
+  const [hostRules, setHostRules] = useState({ winPatterns: ['lines'], teams: null });
   const [joinName, setJoinName] = useState('');
   const [hostRecoveryEnabled, setHostRecoveryEnabled] = useState(false);
   const [joinHostRecoveryPassword, setJoinHostRecoveryPassword] = useState('');
@@ -51,6 +59,9 @@ export default function Landing({
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, []);
+  useEffect(() => {
+    if (account?.user) setHostRecoveryPassword('');
+  }, [account?.user?.id]);
 
   function ensurePercentsFor(genres) {
     setHostGeneralPercents((prev) => {
@@ -84,7 +95,7 @@ export default function Landing({
   }
 
   function submitHost(name) {
-    if (hostRecoveryPassword && hostRecoveryPassword.length < 2) {
+    if (!account?.user && hostRecoveryPassword && hostRecoveryPassword.length < 2) {
       setLocalError('Use a host recovery password of at least 2 characters.');
       return;
     }
@@ -105,7 +116,8 @@ export default function Landing({
       hostGenrePercents,
       resolvedSubgenrePercents,
       hostMovie,
-      hostRecoveryPassword,
+      account?.user ? '' : hostRecoveryPassword,
+      hostRules,
     );
     setHostRecoveryPassword('');
   }
@@ -193,6 +205,7 @@ export default function Landing({
           maxLength={20}
           placeholder="e.g. Sidney"
           value={joinName}
+          onFocus={onPrepareGame}
           onChange={(e) => setJoinName(e.target.value)}
         />
         <label htmlFor="join-code">Game code</label>
@@ -203,6 +216,7 @@ export default function Landing({
           placeholder="ABCD"
           className="code-input"
           value={joinCode}
+          onFocus={onPrepareGame}
           onChange={(e) => setJoinCode(e.target.value.toUpperCase().slice(0, 4))}
         />
         <button className="btn primary" disabled={busy} onClick={handleJoinClick}>
@@ -243,21 +257,38 @@ export default function Landing({
           maxLength={20}
           placeholder="e.g. Ashley"
           value={hostName}
+          onFocus={onPrepareGame}
           onChange={(e) => setHostName(e.target.value)}
         />
-        <button className="btn primary" disabled={busy} onClick={handleHostClick}>
+        <button className="btn primary" disabled={busy || account?.loading} onClick={handleHostClick}>
           Host Game
         </button>
-        <label htmlFor="host-recovery-password">Host recovery password (optional)</label>
-        <input
-          id="host-recovery-password"
-          type="password"
-          autoComplete="new-password"
-          maxLength={128}
-          value={hostRecoveryPassword}
-          onChange={(event) => setHostRecoveryPassword(event.target.value)}
-        />
-        <p className="hint">Use at least 2 characters to recover the original host seat on another device.</p>
+        <p className="hint">
+          {account?.user
+            ? 'Your host account recovers this game without a separate password.'
+            : 'Host as a guest, or optionally sign in below for account-based game recovery.'}
+        </p>
+        <p className="hint">
+          When enabled, Quick host verification is required before hosting or requesting a sign-in link. A valid
+          verified session skips another challenge for up to 12 hours. Joining and reconnecting do not need it.
+        </p>
+        {!account?.user && (
+          <>
+            <label htmlFor="host-recovery-password">Host recovery password (optional)</label>
+            <input
+              id="host-recovery-password"
+              type="password"
+              autoComplete="new-password"
+              maxLength={128}
+              value={hostRecoveryPassword}
+              onChange={(event) => setHostRecoveryPassword(event.target.value)}
+            />
+            <p className="hint">
+              Guest hosting does not need email. Optionally use 2 to 128 characters to recover this host seat on another
+              device.
+            </p>
+          </>
+        )}
         <GenreSubgenrePicker
           genres={hostGenres}
           subgenreSelections={hostSubgenreSelections}
@@ -273,6 +304,7 @@ export default function Landing({
             {advancedSetup ? 'Use Simple Host Setup' : 'Advanced Host Setup'}
           </button>
         </div>
+        <DifficultyPicker id="host-difficulty" totalTropes={hostTotalTropes} onChange={setHostTotalTropes} />
         {advancedSetup && (
           <>
             <label className="checkbox-label">
@@ -299,23 +331,17 @@ export default function Landing({
                 }}
               />
             )}
-            <label htmlFor="host-total-tropes">Total unique tropes in play</label>
-            <select
-              id="host-total-tropes"
-              value={hostTotalTropes}
-              onChange={(e) => setHostTotalTropes(Number(e.target.value))}
-            >
-              {TOTAL_TROPES_OPTIONS.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
             <CustomTropesEditor customTropes={hostCustomTropes} onChange={setHostCustomTropes} />
+            <GameRulesFields idPrefix="host-rules" {...hostRules} onChange={setHostRules} />
           </>
         )}
         <MovieLookup onFound={handleMovieFound} onMovieSelected={setHostMovie} allowManualTitle />
       </div>
+      {account && (
+        <Suspense fallback={<p role="status">Loading host account...</p>}>
+          <HostAccountPanel account={account} onResume={onResumeHostGame} busy={busy} />
+        </Suspense>
+      )}
       <ErrorModal message={localError || error} onClose={() => (localError ? setLocalError('') : onDismissError())} />
       {hostSetupIssues && (
         <ModalShell onClose={() => setHostSetupIssues(null)}>

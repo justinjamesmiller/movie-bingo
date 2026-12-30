@@ -28,28 +28,8 @@ export class RelayMessagePolicy {
     if (!client.state || !data.sender) return true;
     const incomingServerRevision = data.state?.serverRevision;
     const currentServerRevision = client.state.serverRevision;
-    if (
-      Number.isSafeInteger(incomingServerRevision) &&
-      Number.isSafeInteger(currentServerRevision) &&
-      incomingServerRevision !== currentServerRevision
-    ) {
-      return incomingServerRevision > currentServerRevision;
-    }
-    if (client._serverGameplayEnabled && Number.isSafeInteger(incomingServerRevision)) return true;
-    const incomingRev = data.state?.rev || 0;
-    const myRev = client.state.rev || 0;
-    if (data.sender === client.myId && incomingRev <= myRev) return false;
-    if (incomingRev > myRev) return true;
-    if (client._currentHostId() !== client.myId) return true;
-    const mySeat = client.state.players[client.myId]?.seat;
-    const theirSeat = Object.hasOwn(client.state.players, data.sender)
-      ? client.state.players[data.sender]?.seat
-      : Object.hasOwn(data.state?.players || {}, data.sender)
-        ? data.state.players[data.sender]?.seat
-        : null;
-    if (mySeat == null || theirSeat == null || theirSeat < mySeat) return true;
-    client._send({ t: 'state', state: client.state });
-    return false;
+    if (!Number.isSafeInteger(currentServerRevision)) return true;
+    return Number.isSafeInteger(incomingServerRevision) && incomingServerRevision >= currentServerRevision;
   }
 
   clear() {

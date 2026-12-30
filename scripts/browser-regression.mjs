@@ -41,8 +41,19 @@ function connectStream() {
   return stream;
 }
 export function createClient() {
+  const authListeners = new Set();
+  async function authOperation(operation, values) {
+    const result = await rpc(operation, values);
+    const session = await rpc('session');
+    for (const callback of authListeners) callback(operation === 'sign-out' ? 'SIGNED_OUT' : 'SIGNED_IN', session.data.session);
+    return result;
+  }
   return {
-    auth: { getSession: () => rpc('session'), signInAnonymously: () => rpc('sign-in') },
+    auth: {
+      getSession: () => rpc('session'), signInAnonymously: () => authOperation('sign-in'),
+      signInWithOtp: (values) => authOperation('account-sign-in', values), signOut: () => authOperation('sign-out'),
+      onAuthStateChange(callback) { authListeners.add(callback); return { data: { subscription: { unsubscribe: () => authListeners.delete(callback) } } }; },
+    },
     functions: { invoke: (name, { body }) => rpc('invoke', { name, body }) },
     channel(name, config) {
       const channel = { id: crypto.randomUUID(), state: 'closed', name, config, handlers: {}, presence: {},
@@ -85,7 +96,12 @@ function send(identity, event) {
 const server = await createServer({
   root,
   configFile: false,
-  server: { host: '127.0.0.1', port: 0 },
+  envDir: false,
+  server: {
+    host: '127.0.0.1',
+    port: 0,
+    watch: { ignored: ['**/coverage/**', '**/dist/**', '**/test-results/**'] },
+  },
   cacheDir: root + '/node_modules/.vite-browser-regression',
   optimizeDeps: { exclude: ['@supabase/supabase-js'] },
   ssr: { noExternal: ['@supabase/supabase-js'] },
@@ -136,11 +152,11 @@ const server = await createServer({
             if (!identities.has(body.identity)) identities.set(body.identity, fake.createClient());
             const client = identities.get(body.identity);
             let result;
-            if (body.operation === 'gameplay-mode') {
-              fake.setFakeServerGameplayEnabled(body.enabled);
-              result = { ok: true };
-            } else if (body.operation === 'session') result = await client.auth.getSession();
+            if (body.operation === 'session') result = await client.auth.getSession();
             else if (body.operation === 'sign-in') result = await client.auth.signInAnonymously();
+            else if (body.operation === 'account-sign-in')
+              result = await client.auth.signInWithOtp({ email: body.email });
+            else if (body.operation === 'sign-out') result = await client.auth.signOut();
             else if (body.operation === 'view') {
               const entry = [...subscriptions.values()].find(
                 (subscription) => subscription.client === client && subscription.channel.state === 'joined',
@@ -268,6 +284,12 @@ async function waitForGame(page) {
   if (await error.isVisible()) throw new Error('Game startup failed: ' + (await error.locator('..').innerText()));
   await page.getByRole('button', { name: 'Menu', exact: true }).waitFor();
 }
+async function signInHost(page, email) {
+  await page.getByLabel('Host account email').fill(email);
+  await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
+  await page.getByText(`Signed in as ${email}`, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Host Game', exact: true }).waitFor();
+}
 async function state(page) {
   return page.evaluate(async () => {
     const response = await fetch('/__ten/rpc', {
@@ -315,12 +337,56 @@ try {
     pages.push(page);
   }
   await Promise.all(pages.map((page) => page.goto(base, { waitUntil: 'domcontentloaded' })));
-  const setGameplayMode = async (enabled) =>
-    fetch(base + '/__ten/rpc', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identity: 'test-controller', operation: 'gameplay-mode', enabled }),
-    });
+  await check('landing screens do not load the multiplayer engine or trope catalogue before game setup', async () => {
+    for (const page of pages) {
+      await page.getByRole('button', { name: 'Host Game', exact: true }).waitFor();
+      const prematureLoads = await page.evaluate(() =>
+        performance
+          .getEntriesByType('resource')
+          .map((entry) => entry.name)
+          .filter((name) =>
+            /\/src\/(?:net\/relay|data\/(?:tropes|expandedGenres|sharedTropes|holidayContent))\.js(?:\?|$)/.test(name),
+          ),
+      );
+      assert.deepEqual(prematureLoads, []);
+    }
+  });
+  await check('focusing game setup warms the engine without creating a game', async () => {
+    await pages[0].getByPlaceholder('e.g. Ashley').focus();
+    await pages[0].waitForFunction(() =>
+      performance.getEntriesByType('resource').some((entry) => /\/src\/net\/relay\.js(?:\?|$)/.test(entry.name)),
+    );
+    assert.equal(await pages[0].getByRole('button', { name: 'Host Game', exact: true }).isEnabled(), true);
+    assert.equal(await pages[0].locator('.hamburger-btn').count(), 0);
+  });
+  await check('optional presets load on demand and still add and remove custom tropes', async () => {
+    const page = pages[1];
+    await page.getByRole('button', { name: 'Advanced Host Setup', exact: true }).click();
+    await page.getByText('Optional trope presets', { exact: true }).click();
+    const preset = page.getByRole('checkbox', { name: 'Product placement', exact: true });
+    await preset.check();
+    await page.getByRole('button', { name: 'Remove Product placement', exact: true }).waitFor();
+    await preset.uncheck();
+    assert.equal(await page.getByRole('button', { name: 'Remove Product placement', exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Use Simple Host Setup', exact: true }).click();
+  });
+  await check('an optional preset download failure is visible and does not block custom trope editing', async () => {
+    const page = pages[2];
+    const pattern = '**/src/data/sharedTropes.js*';
+    await page.route(pattern, (route) => route.abort());
+    try {
+      await page.getByRole('button', { name: 'Advanced Host Setup', exact: true }).click();
+      await page.getByText('Optional trope presets', { exact: true }).click();
+      await page.getByRole('alert').filter({ hasText: 'Could not load optional presets.' }).waitFor();
+      await page.getByLabel('Add your own custom trope(s) (optional)').fill('Custom performance fallback');
+      await page.getByRole('button', { name: 'Add', exact: true }).click();
+      await page.getByRole('button', { name: 'Remove Custom performance fallback', exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Host Game', exact: true }).isEnabled(), true);
+    } finally {
+      await page.unroute(pattern);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+    }
+  });
   const freshPage = async (page) => {
     await page.evaluate(() => {
       sessionStorage.clear();
@@ -328,42 +394,99 @@ try {
     });
     await page.reload({ waitUntil: 'domcontentloaded' });
   };
-  await setGameplayMode(false);
-  const legacyHost = pages[0];
-  const legacyGuest = pages[1];
-  await check('older relay: solo Submit accepts immediately', async () => {
-    await legacyHost.getByPlaceholder('e.g. Ashley').fill('Solo regression');
-    await legacyHost.getByRole('button', { name: 'Host Game', exact: true }).click();
-    await legacyHost.getByRole('button', { name: 'Start Game', exact: true }).click();
-    await legacyHost.locator('.reaction-bar').waitFor();
-    const text = await legacyHost.locator('.bingo-cell').first().innerText();
-    await legacyHost.locator('.bingo-cell').first().click();
-    await legacyHost
+  const firstPlayer = pages[0];
+  const secondPlayer = pages[1];
+  await check('solo Submit accepts immediately', async () => {
+    await firstPlayer.getByLabel('Host account email').fill('mail-offline@example.com');
+    await firstPlayer.getByRole('button', { name: 'Email me a sign-in link' }).click();
+    await firstPlayer.getByRole('alert').filter({ hasText: 'Email delivery is unavailable.' }).waitFor();
+    await firstPlayer.getByLabel('Host recovery password (optional)').fill('fallback-password');
+    await firstPlayer.getByPlaceholder('e.g. Ashley').fill('Solo regression');
+    await firstPlayer.getByLabel('Game difficulty').selectOption('25');
+    await firstPlayer.getByRole('button', { name: 'Host Game', exact: true }).click();
+    await firstPlayer.getByRole('button', { name: 'Start Game', exact: true }).click();
+    await firstPlayer.locator('.reaction-bar').waitFor();
+    const text = await firstPlayer.locator('.bingo-cell').first().innerText();
+    await firstPlayer.locator('.bingo-cell').first().click();
+    await firstPlayer
       .locator('.modal')
       .getByRole('button', { name: /Submit/ })
       .click();
-    await legacyHost.locator('.bingo-cell.marked').first().waitFor();
-    const saved = await state(legacyHost);
+    await firstPlayer.locator('.bingo-cell.marked').first().waitFor();
+    const saved = await state(firstPlayer);
+    assert.equal(saved.tropePool.length, 25);
     assert(saved.acceptedTropes.includes(text));
     assert.equal(saved.pendingClaim, null);
   });
-  await freshPage(legacyHost);
-  await check('older relay: proposer auto-approves; the other player resolves the claim', async () => {
-    await legacyHost.getByPlaceholder('e.g. Ashley').fill('Two-player host');
-    await legacyHost.getByRole('button', { name: 'Host Game', exact: true }).click();
-    await legacyHost.getByRole('button', { name: 'Start Game', exact: true }).waitFor();
-    const saved = await legacyHost.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')));
-    await legacyGuest.getByPlaceholder('e.g. Sidney').fill('Two-player guest');
-    await legacyGuest.getByPlaceholder('ABCD').fill(saved.code);
-    await legacyGuest.getByRole('button', { name: 'Join Game', exact: true }).click();
-    await legacyGuest.getByRole('button', { name: 'Menu', exact: true }).waitFor();
-    await legacyHost.getByRole('button', { name: 'Start Game', exact: true }).click();
-    await legacyGuest.locator('.reaction-bar').waitFor();
+  await freshPage(firstPlayer);
+  await check('proposer auto-approves; the other player resolves the claim', async () => {
+    await signInHost(firstPlayer, 'two-player-host@example.com');
+    await firstPlayer.getByPlaceholder('e.g. Ashley').fill('Two-player host');
+    await firstPlayer.getByRole('button', { name: 'Host Game', exact: true }).click();
+    await firstPlayer.getByRole('button', { name: 'Start Game', exact: true }).waitFor();
+    const saved = await firstPlayer.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')));
+    await secondPlayer.getByPlaceholder('e.g. Sidney').fill('Two-player guest');
+    await secondPlayer.getByPlaceholder('ABCD').fill(saved.code);
+    await secondPlayer.getByRole('button', { name: 'Join Game', exact: true }).click();
+    await secondPlayer.getByRole('button', { name: 'Menu', exact: true }).waitFor();
+    const lobbyBefore = await state(firstPlayer);
+    await menu(secondPlayer, '📝 Submit Custom Trope', 'My Tools');
+    await secondPlayer.getByLabel('Trope description').fill('Browser lobby custom trope');
+    await secondPlayer.getByRole('button', { name: 'Submit for approval', exact: true }).click();
+    await firstPlayer
+      .getByText('Approval adds this trope to the game pool unmarked; existing boards do not change.')
+      .waitFor();
+    await firstPlayer.getByRole('button', { name: /Agree, add it/ }).click();
+    await secondPlayer.locator('.modal').waitFor({ state: 'hidden' });
+    const lobbyAfter = await state(firstPlayer);
+    assert(lobbyAfter.tropePool.includes('Browser lobby custom trope'));
+    assert(!lobbyAfter.acceptedTropes.includes('Browser lobby custom trope'));
+    for (const id of Object.keys(lobbyBefore.players))
+      assert.deepEqual(lobbyAfter.players[id].board, lobbyBefore.players[id].board);
+    report.checks.push({ name: 'players vote on an unmarked custom trope addition in the lobby', outcome: 'PASS' });
+
+    await secondPlayer.locator('.bingo-cell').first().click();
+    await secondPlayer.getByRole('button', { name: /Wager this trope/ }).click();
+    await secondPlayer.getByRole('button', { name: "I'm ready" }).click();
+    await menu(secondPlayer, '🔀 Swap My Whole Board', 'My Tools');
+    assert((await secondPlayer.locator('.modal').innerText()).includes('ready status will be cleared'));
+    await secondPlayer.getByRole('button', { name: /Ask the group/ }).click();
+    await firstPlayer.getByRole('button', { name: /Agree, deal a new board/ }).click();
+    await secondPlayer.locator('.modal').waitFor({ state: 'hidden' });
+    const swapped = await state(firstPlayer);
+    const guestId = await secondPlayer.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId);
+    assert.equal(swapped.players[guestId].ready, false);
+    assert.deepEqual(swapped.players[guestId].wagered, []);
+    await menu(firstPlayer, '📜 Activity Feed', 'Explore & Stats');
+    assert((await firstPlayer.locator('.modal').innerText()).includes('was dealt a fresh board'));
+    await closeModal(firstPlayer);
+    report.checks.push({ name: 'lobby board swap resets readiness and appears in activity feed', outcome: 'PASS' });
+
+    await firstPlayer.getByRole('button', { name: 'Start Game', exact: true }).click();
+    await secondPlayer.locator('.reaction-bar').waitFor();
+    const beforeUnmarked = await state(firstPlayer);
+    await menu(secondPlayer, '📝 Submit Custom Trope', 'My Tools');
+    await secondPlayer.getByLabel('Trope description').fill('Browser in-game unmarked trope');
+    await secondPlayer.getByRole('checkbox', { name: 'Add without claiming it happened' }).check();
+    await secondPlayer.getByRole('button', { name: 'Submit for approval', exact: true }).click();
+    await firstPlayer
+      .getByText('Approval adds this trope to the game pool unmarked; existing boards do not change.')
+      .waitFor();
+    await firstPlayer.getByRole('button', { name: /Agree, add it/ }).click();
+    await secondPlayer.locator('.modal').waitFor({ state: 'hidden' });
+    const afterUnmarked = await state(firstPlayer);
+    assert(afterUnmarked.tropePool.includes('Browser in-game unmarked trope'));
+    assert(!afterUnmarked.acceptedTropes.includes('Browser in-game unmarked trope'));
+    for (const id of Object.keys(beforeUnmarked.players)) {
+      assert.deepEqual(afterUnmarked.players[id].board, beforeUnmarked.players[id].board);
+      assert.deepEqual(afterUnmarked.players[id].marked, beforeUnmarked.players[id].marked);
+    }
+    report.checks.push({ name: 'players add an unmarked trope during a game', outcome: 'PASS' });
     for (const [proposer, voter] of [
-      [legacyHost, legacyGuest],
-      [legacyGuest, legacyHost],
+      [firstPlayer, secondPlayer],
+      [secondPlayer, firstPlayer],
     ]) {
-      const accepted = (await state(legacyHost)).acceptedTropes;
+      const accepted = (await state(firstPlayer)).acceptedTropes;
       const cells = proposer.locator('.bingo-cell');
       let chosen = 0;
       while (accepted.includes(await cells.nth(chosen).innerText())) chosen += 1;
@@ -376,7 +499,7 @@ try {
         assert.equal(await advanced.getAttribute('aria-expanded'), 'false');
         assert.equal(await page.getByRole('button', { name: 'Queue another trope', exact: true }).count(), 0);
         assert.equal(await page.getByRole('button', { name: 'View waiting proposals', exact: true }).count(), 0);
-        const label = page === legacyHost ? 'desktop' : 'mobile';
+        const label = page === firstPlayer ? 'desktop' : 'mobile';
         await page.screenshot({ path: output + '/' + label + '-proposal-simple.png', fullPage: true });
         await advanced.click();
         assert.equal(await advanced.count(), 0);
@@ -386,27 +509,59 @@ try {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         assert.equal(await page.getByRole('button', { name: 'Queue another trope', exact: true }).count(), 1);
       }
-      const pending = (await state(legacyHost)).pendingClaim;
+      const pending = (await state(firstPlayer)).pendingClaim;
       const identity = await proposer.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId);
       assert.deepEqual(pending.votes, { [identity]: true });
       assert.equal(pending.totalPlayers, 2);
       await voter.getByRole('button', { name: /Agree, it happened/ }).click();
       await proposer.locator('.modal').waitFor({ state: 'hidden' });
       await voter.locator('.modal').waitFor({ state: 'hidden' });
-      assert((await state(legacyHost)).acceptedTropes.includes(text));
+      assert((await state(firstPlayer)).acceptedTropes.includes(text));
     }
   });
-  await freshPage(legacyHost);
-  await freshPage(legacyGuest);
-  await setGameplayMode(true);
+  await freshPage(firstPlayer);
+  await freshPage(secondPlayer);
   const host = pages[0];
+  await check(
+    'guest hosting remains available and optional account sign-in removes the recovery password',
+    async () => {
+      assert(await host.getByRole('button', { name: 'Host Game', exact: true }).isEnabled());
+      assert(await host.getByRole('button', { name: 'Join Game', exact: true }).isEnabled());
+      await signInHost(host, 'browser-host@example.com');
+      assert(await host.getByRole('button', { name: 'Host Game', exact: true }).isEnabled());
+      assert.equal(await host.getByLabel('Host recovery password (optional)').count(), 0);
+    },
+  );
   await host.getByPlaceholder('e.g. Ashley').fill('Browser 1');
   await host.getByLabel('Manual title', { exact: true }).fill('Ten-player screening');
   await host.getByRole('button', { name: 'Use manual title' }).click();
-  await host.getByLabel('Host recovery password (optional)').fill('xy');
   await host.getByRole('button', { name: 'Host Game', exact: true }).click();
   await waitForGame(host);
   const session = await host.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')));
+  await check(
+    'an account can list and resume its host game in another browser context without a password',
+    async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
+      try {
+        const returning = await context.newPage();
+        await returning.addInitScript(() => {
+          localStorage.setItem('bingo-tutorial-enabled', 'false');
+          localStorage.setItem('bingo-sound-muted', 'true');
+        });
+        await returning.goto(base, { waitUntil: 'domcontentloaded' });
+        await signInHost(returning, 'browser-host@example.com');
+        await returning.getByRole('button', { name: `Resume ${session.code}`, exact: true }).click();
+        await waitForGame(returning);
+        const saved = await returning.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')));
+        assert.equal(saved.myId, session.myId);
+        assert.equal(saved.code, session.code);
+        assert.equal(await returning.locator('.bingo-cell').count(), 25);
+        assert((await state(returning)).accountHosted);
+      } finally {
+        await context.close();
+      }
+    },
+  );
   await check('ten concurrent browser players join one game', async () => {
     await Promise.all(
       pages.slice(1).map(async (page, index) => {
@@ -430,6 +585,114 @@ try {
     }
     await pages[0].screenshot({ path: output + '/desktop-ten-players.png', fullPage: true });
     await pages[1].screenshot({ path: output + '/mobile-ten-players.png', fullPage: true });
+  });
+  await check('problem reports open and send without altering gameplay on desktop and mobile', async () => {
+    const before = await state(pages[0]);
+    for (const page of pages.slice(0, 2)) {
+      await page.getByRole('button', { name: 'Report a problem', exact: true }).click();
+      await page.getByText('Details included', { exact: true }).click();
+      assert((await page.locator('.problem-details pre').innerText()).includes('Game: lobby'));
+      await page.getByLabel('What happened?').fill('Local simulated report; no Discord contact.');
+      await page.getByRole('button', { name: 'Send report', exact: true }).click();
+      await page.getByText('Report sent. Thank you!', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
+    }
+    const after = await state(pages[0]);
+    assert.deepEqual(after.players, before.players);
+    assert.deepEqual(after.acceptedTropes, before.acceptedTropes);
+  });
+  await check(
+    'player board modal supports read-only switching and navigation on desktop and narrow mobile',
+    async () => {
+      for (const page of pages.slice(0, 2)) {
+        if (page === pages[1]) await page.setViewportSize({ width: 320, height: 640 });
+        // Page 0 is the host (player management); page 1 opens its own player options.
+        await page
+          .locator('.players-list > li')
+          .filter({ hasText: 'Browser 2' })
+          .locator('.player-row .player-profile-button')
+          .click();
+        await page.getByRole('button', { name: 'View Board', exact: true }).click();
+        const modal = page.getByRole('dialog', { name: 'Player boards' });
+        await modal.getByRole('heading', { name: /Browser 2's board/ }).waitFor();
+        assert.equal(await modal.locator('.bingo-cell').count(), 25);
+        assert.equal(await modal.getByRole('button', { name: /Board space/ }).count(), 0);
+        const selector = modal.getByLabel('Player', { exact: true });
+        const selectedId = await selector.inputValue();
+        const seats = await selector
+          .locator('option')
+          .evaluateAll((options) => options.map((option) => ({ id: option.value, name: option.textContent })));
+        const position = seats.findIndex((seat) => seat.id === selectedId);
+        const next = seats[(position + 1) % seats.length];
+        await modal.getByRole('button', { name: 'Next player board' }).click();
+        await modal.getByRole('heading', { name: `${next.name}'s board`, exact: true }).waitFor();
+        assert.equal(await selector.inputValue(), next.id);
+        await modal.getByRole('button', { name: 'Previous player board' }).click();
+        await modal.getByRole('heading', { name: /Browser 2's board/ }).waitFor();
+        assert.equal(await selector.inputValue(), selectedId);
+        await selector.selectOption(session.myId);
+        await modal.getByRole('heading', { name: /Browser 1's board/ }).waitFor();
+        assert(await modal.evaluate((element) => element.scrollWidth <= element.clientWidth));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await modal.getByRole('button', { name: 'Close', exact: true }).click();
+        if (page === pages[1]) await page.setViewportSize({ width: 390, height: 900 });
+      }
+    },
+  );
+  await check('modal keyboard focus wraps, stays inside, and returns to its opener after Escape', async () => {
+    const opener = host
+      .locator('.players-list > li')
+      .filter({ hasText: 'Browser 2' })
+      .locator('.player-row .player-profile-button');
+    await opener.click();
+    await host.getByRole('button', { name: 'View Board', exact: true }).click();
+    const modal = host.getByRole('dialog', { name: 'Player boards' });
+    await modal.waitFor();
+    assert(await modal.evaluate((element) => element === document.activeElement));
+    await host.keyboard.press('Shift+Tab');
+    assert(
+      await modal
+        .getByRole('button', { name: 'Close', exact: true })
+        .evaluate((element) => element === document.activeElement),
+    );
+    await host.keyboard.press('Tab');
+    assert(await modal.getByLabel('Player', { exact: true }).evaluate((element) => element === document.activeElement));
+    await host.getByRole('button', { name: 'Menu', exact: true }).evaluate((element) => element.focus());
+    assert(await modal.evaluate((element) => element === document.activeElement));
+    await host.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+    // The window that held View Board has closed, so focus falls back to the menu.
+    assert(
+      await host
+        .getByRole('button', { name: 'Menu', exact: true })
+        .evaluate((element) => element === document.activeElement),
+    );
+  });
+  await check('any player can send bulk permanent trope recommendations privately on desktop and mobile', async () => {
+    for (const page of pages.slice(0, 2)) {
+      const before = await state(page);
+      await menu(page, 'Recommend Permanent Tropes');
+      const modal = page.getByRole('dialog', { name: 'Recommend Permanent Tropes' });
+      await modal
+        .getByLabel('Your trope recommendations')
+        .fill(
+          'These are horror tropes: weird sound, person disappears.\n' +
+            'Weird sound (slasher or general horror): footsteps in an empty hallway.\n' +
+            'More suggestions: '.repeat(300),
+        );
+      if (page === pages[1]) await modal.getByLabel('Reply email (optional)').fill('reply@example.com');
+      assert(await modal.evaluate((element) => element.scrollWidth <= element.clientWidth));
+      await modal.getByRole('button', { name: 'Send recommendations' }).click();
+      await modal.getByText('Recommendations sent for review. Thank you!', { exact: true }).waitFor();
+      assert.equal(await modal.getByLabel('Your trope recommendations').inputValue(), '');
+      await modal.getByRole('button', { name: 'Close', exact: true }).click();
+      const after = await state(page);
+      assert.deepEqual(after.players, before.players);
+      assert.deepEqual(after.tropePool, before.tropePool);
+      assert.deepEqual(after.acceptedTropes, before.acceptedTropes);
+      assert(!after.pendingClaim);
+      assert(!JSON.stringify(after).includes('reply@example.com'));
+    }
   });
   await check('wagers work by default with inline help on desktop and mobile', async () => {
     for (const page of pages.slice(0, 2)) {
@@ -488,6 +751,13 @@ try {
       await page.locator('.bingo-cell.wagered').waitFor({ state: 'hidden' });
       if (mobile) await page.setViewportSize({ width: 390, height: 900 });
     }
+  });
+  await check('explicit ready checks replicate without wagers and do not block starting', async () => {
+    for (const page of pages.slice(0, 2)) await page.getByRole('button', { name: "I'm ready", exact: true }).click();
+    for (const page of pages) await page.getByText('2 / 10 players ready', { exact: true }).waitFor();
+    assert.equal((await state(host)).players[session.myId].wagered.length, 0);
+    await pages[1].getByRole('button', { name: 'Not ready', exact: true }).click();
+    for (const page of pages) await page.getByText('1 / 10 players ready', { exact: true }).waitFor();
   });
   await check('host starts play and all ten pages update', async () => {
     await host.getByRole('button', { name: /Start Game/ }).click();
@@ -610,6 +880,19 @@ try {
       await closeModal(page);
     }
   });
+  await feature('only players who missed the completed vote get dismissible inline catch-up', async () => {
+    for (const page of pages.slice(0, 6))
+      assert.equal(await page.getByRole('region', { name: 'Game catch-up' }).count(), 0);
+    for (const page of pages.slice(6)) {
+      const panel = page.getByRole('region', { name: 'Game catch-up' });
+      await panel.getByRole('heading', { name: 'You missed a vote', exact: true }).waitFor();
+      await panel.locator('summary').click();
+      assert((await panel.innerText()).includes('you did not vote'));
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await panel.getByRole('button', { name: 'Dismiss catch-up' }).click();
+      assert.equal(await panel.count(), 0);
+    }
+  });
   await feature('shared trope search, activity feed, wagers, stats and marathon views', async () => {
     const helper = pages[5].locator('.players-list > li').filter({ hasText: /Browser 6\b/ });
     await helper.getByRole('button', { name: /Team Player/ }).waitFor();
@@ -713,6 +996,63 @@ try {
     await menu(pages[2], /Board Focus/, 'My Tools');
     await pages[2].getByRole('button', { name: /Unfocus/ }).click();
   });
+  await feature('custom replacement of an accepted off-board trope updates all ten players unmarked', async () => {
+    const before = await state(host);
+    let proposer;
+    let proposerId;
+    let target;
+    for (const page of [...pages.filter((_, index) => index % 2), ...pages.filter((_, index) => !(index % 2))]) {
+      const id = await page.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId);
+      const candidate = before.acceptedTropes.find((text) => !before.players[id].board.includes(text));
+      if (candidate) {
+        proposer = page;
+        proposerId = id;
+        target = candidate;
+        break;
+      }
+    }
+    assert(proposer, 'An accepted trope must be selectable even when absent from the proposer board');
+    const replacementText = 'Browser custom couch replacement';
+    await menu(proposer, /Submit Custom Trope/, 'My Tools');
+    await proposer.getByLabel('Trope description').fill(replacementText);
+    await proposer.getByRole('checkbox', { name: 'Replace an existing trope' }).check();
+    await proposer.getByLabel('Trope to replace').selectOption(target);
+    assert((await proposer.locator('.modal').innerText()).includes('bingos may be lost'));
+    assert(await proposer.locator('.modal-content').evaluate((modal) => modal.scrollWidth <= modal.clientWidth));
+    await proposer.getByRole('button', { name: 'Submit for approval', exact: true }).click();
+    const voters = pages.filter((page) => page !== proposer).slice(0, 5);
+    for (const page of voters) {
+      await page.getByText(replacementText, { exact: true }).waitFor();
+      assert((await page.locator('.modal').innerText()).includes('not a claim that the new trope has happened'));
+    }
+    await Promise.all(voters.map((page) => page.getByRole('button', { name: /Agree, swap it out/ }).click()));
+    for (const page of pages) {
+      await page.locator('.swap-claim-modal').waitFor({ state: 'hidden' });
+      const after = await state(page);
+      assert.equal(after.tropePool.length, before.tropePool.length);
+      assert(after.tropePool.includes(replacementText));
+      assert(!after.tropePool.includes(target));
+      assert(!after.acceptedTropes.includes(target));
+      assert(!after.acceptedTropes.includes(replacementText));
+      assert(!after.acceptedCalls?.[target]);
+      assert(!after.acceptedTropeProposers?.[target]);
+      assert.deepEqual(after.players[proposerId].board, before.players[proposerId].board);
+      for (const [id, player] of Object.entries(before.players)) {
+        const index = player.board.indexOf(target);
+        if (index === -1) continue;
+        assert.equal(after.players[id].board[index], replacementText);
+        assert(!after.players[id].marked.includes(index));
+        assert(!after.players[id].wagered.includes(index));
+      }
+      const localId = await page.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId);
+      if (before.players[localId].board.includes(target)) {
+        const cell = page.locator('.bingo-cell').filter({ hasText: replacementText });
+        await cell.waitFor();
+        assert(!(await cell.getAttribute('class')).split(/\s+/).includes('marked'));
+      }
+      assert.equal(after.claimHistory.at(-1).replacementText, replacementText);
+    }
+  });
   await feature('self stats and profile editor, read-only movie details and Help', async () => {
     await pages[3].getByRole('button', { name: 'Your player options' }).click();
     await pages[3].getByRole('button', { name: /View Stats/ }).click();
@@ -756,12 +1096,12 @@ try {
     assert((await pages[4].locator('.modal canvas, .modal svg, .modal img').count()) > 0);
     await closeModal(pages[4]);
   });
-  await feature('host recovery password and session lifetime controls', async () => {
-    for (const name of [/Host recovery password/, /Session Lifetime/]) {
-      await menu(host, name, 'Host Settings');
-      await host.locator('.modal').waitFor();
-      await closeModal(host);
-    }
+  await feature('account hosts use sign-in recovery while retaining session lifetime controls', async () => {
+    await menu(host, /Session Lifetime/, 'Host Settings');
+    await closeModal(host);
+    await host.getByRole('button', { name: 'Menu', exact: true }).click();
+    assert.equal(await host.getByRole('button', { name: /Host recovery password/ }).count(), 0);
+    await host.locator('.game-menu-overlay').click({ position: { x: 1, y: 1 } });
   });
   await feature('host and old player see matching recovery countdowns; confirmation keeps the old seat', async () => {
     const source = pages[7];
@@ -825,6 +1165,7 @@ try {
     assert.equal(Object.keys(recovered.players).length, 9);
   });
   await feature('end-game recap reaches ten players and resume preserves the watch', async () => {
+    const before = await state(host);
     await menu(host, /End Game/);
     await host
       .locator('.modal')
@@ -845,9 +1186,18 @@ try {
       return (await response.json()).data?.state?.gameOver === false;
     });
     for (const page of pages) await page.getByText(/now watching/i).waitFor();
-    assert.equal((await state(host)).acceptedTropes.length, 3);
+    const resumed = await state(host);
+    assert.deepEqual(resumed.acceptedTropes, before.acceptedTropes);
+    assert.deepEqual(resumed.tropePool, before.tropePool);
+    for (const [id, player] of Object.entries(before.players)) {
+      assert.deepEqual(resumed.players[id].board, player.board);
+      assert.deepEqual(resumed.players[id].marked, player.marked);
+      assert.deepEqual(resumed.players[id].wagered, player.wagered);
+    }
   });
   await feature('play continues in nine browsers after the only host disconnects', async () => {
+    // Stop live heartbeats before simulating expired host presence.
+    await host.close();
     await fetch(base + '/__ten/rpc', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -858,23 +1208,63 @@ try {
         playerId: session.myId,
       }),
     });
-    await host.close();
     const player = pages[1];
-    const existing = (await state(player)).acceptedTropes;
-    const cells = player.locator('.bingo-cell');
-    let chosen = 0;
-    while (existing.includes(await cells.nth(chosen).innerText())) chosen += 1;
-    await cells.nth(chosen).click();
+    const before = await state(player);
+    const existing = before.acceptedTropes;
+    const playerId = await player.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId);
+    const text = before.players[playerId].board.find(
+      (candidate) => before.tropePool.includes(candidate) && !existing.includes(candidate),
+    );
+    assert(text, 'The remaining player needs an unaccepted trope to claim');
+    await player.getByRole('button', { name: `Board space: ${text}`, exact: true }).click();
     await player.getByRole('button', { name: /Submit to the group/ }).click();
     await Promise.all(
       pages.slice(2, 6).map((page) => page.getByRole('button', { name: /Agree, it happened/ }).click()),
     );
     for (const page of pages.slice(1)) await page.locator('.modal').waitFor({ state: 'hidden' });
     const saved = await state(player);
-    assert.equal(saved.acceptedTropes.length, 4);
+    assert.deepEqual(saved.acceptedTropes, [...existing, text]);
     assert.equal(saved.players[session.myId].connected, false);
     assert.deepEqual(saved.hostIds, [session.myId]);
   });
+  await feature(
+    'offline player reconnects with missed activity and fresh board marks without replay after refresh',
+    async () => {
+      const returning = pages.at(-1);
+      const proposer = pages[1];
+      const before = await state(returning);
+      const returningId = await returning.evaluate(
+        () => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId,
+      );
+      const proposerId = await proposer.evaluate(() => JSON.parse(sessionStorage.getItem('movie-bingo-session')).myId);
+      const text = before.players[proposerId].board.find(
+        (candidate) =>
+          before.players[returningId].board.includes(candidate) && !before.acceptedTropes.includes(candidate),
+      );
+      assert(text, 'Both players need a shared unaccepted trope');
+      const dismiss = returning.getByRole('button', { name: 'Dismiss catch-up' });
+      if (await dismiss.count()) await dismiss.click();
+      await returning.context().setOffline(true);
+      await proposer.getByRole('button', { name: `Board space: ${text}`, exact: true }).click();
+      await proposer.getByRole('button', { name: /Submit to the group/ }).click();
+      await Promise.all(
+        pages.slice(2, 6).map((page) => page.getByRole('button', { name: /Agree, it happened/ }).click()),
+      );
+      await proposer.locator('.modal').waitFor({ state: 'hidden' });
+      await returning.context().setOffline(false);
+      const panel = returning.getByRole('region', { name: 'Game catch-up' });
+      await panel.getByRole('heading', { name: 'While you were away', exact: true }).waitFor();
+      await panel.locator('summary').click();
+      assert((await panel.innerText()).includes('you did not vote'));
+      assert((await panel.innerText()).includes(`New marks on your board: ${text}`));
+      await returning.getByRole('button', { name: `Board space: ${text}, accepted`, exact: true }).waitFor();
+      await panel.getByRole('button', { name: 'Dismiss catch-up' }).click();
+      await returning.reload({ waitUntil: 'domcontentloaded' });
+      await returning.getByRole('button', { name: `Reconnect to ${session.code}`, exact: true }).click();
+      await waitForGame(returning);
+      assert.equal(await returning.getByRole('region', { name: 'Game catch-up' }).count(), 0);
+    },
+  );
   assert.equal(report.errors.length, 0, report.errors.join('\n'));
   assert.equal(report.payloadErrors?.length || 0, 0, 'Legitimate browser traffic was rejected by payload validation');
   assert.equal(report.checks.filter((entry) => entry.outcome === 'FAIL').length, 0, 'Some feature checks failed');

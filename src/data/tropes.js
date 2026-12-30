@@ -3,80 +3,19 @@
 // always eligible regardless of which sub-genre the host picks within that
 // genre; sub-genre-specific tropes are only added on top of the general pool
 // when that sub-genre is selected.
-import { EXPANDED_GENRES, EXPANDED_SUBGENRES_BY_GENRE, EXPANDED_TROPES } from './expandedGenres.js';
+import { EXPANDED_TROPES } from './expandedGenres.js';
 import { SHARED_TROPE_ROWS } from './sharedTropes.js';
-
-export const GENRES = [
-  { id: 'horror', label: 'Horror' },
-  { id: 'comedy', label: 'Comedy' },
-  { id: 'action', label: 'Action' },
-  { id: 'sci-fi', label: 'Sci-Fi' },
-  { id: 'fantasy', label: 'Fantasy' },
-  { id: 'thriller', label: 'Thriller / Crime' },
-  { id: 'romance', label: 'Romance' },
-  { id: 'drama', label: 'Drama' },
-  { id: 'documentary', label: 'Documentary' },
-  ...EXPANDED_GENRES,
-];
-
-export const SUBGENRES_BY_GENRE = {
-  horror: [
-    { id: 'general', label: 'Classic / Mixed Horror' },
-    { id: 'slasher', label: 'Slasher' },
-    { id: 'supernatural', label: 'Supernatural / Haunted House' },
-    { id: 'zombie', label: 'Zombie / Outbreak' },
-    { id: 'found-footage', label: 'Found Footage' },
-    { id: 'psychological', label: 'Psychological' },
-    { id: 'creature', label: 'Creature Feature / Monster' },
-  ],
-  comedy: [
-    { id: 'general', label: 'Classic / Mixed Comedy' },
-    { id: 'rom-com', label: 'Romantic Comedy' },
-    { id: 'workplace', label: 'Workplace' },
-    { id: 'spoof-parody', label: 'Spoof / Parody' },
-    { id: 'buddy-comedy', label: 'Buddy Comedy' },
-  ],
-  action: [
-    { id: 'general', label: 'Classic / Mixed Action' },
-    { id: 'heist', label: 'Heist' },
-    { id: 'spy-espionage', label: 'Spy / Espionage' },
-    { id: 'martial-arts', label: 'Martial Arts' },
-    { id: 'disaster', label: 'Disaster' },
-  ],
-  'sci-fi': [
-    { id: 'general', label: 'Classic / Mixed Sci-Fi' },
-    { id: 'space-opera', label: 'Space Opera' },
-    { id: 'dystopian', label: 'Dystopian' },
-  ],
-  fantasy: [
-    { id: 'general', label: 'Classic / Mixed Fantasy' },
-    { id: 'epic-fantasy', label: 'Epic Fantasy' },
-    { id: 'fairy-tale', label: 'Fairy Tale' },
-  ],
-  thriller: [
-    { id: 'general', label: 'Classic / Mixed Thriller' },
-    { id: 'mystery-whodunit', label: 'Mystery / Whodunit' },
-    { id: 'noir-crime', label: 'Noir / Crime' },
-  ],
-  romance: [
-    { id: 'general', label: 'Classic / Mixed Romance' },
-    { id: 'period-romance', label: 'Period Romance' },
-    { id: 'romantic-drama', label: 'Romantic Drama' },
-  ],
-  drama: [
-    { id: 'general', label: 'Classic / Mixed Drama' },
-    { id: 'legal', label: 'Legal / Courtroom' },
-    { id: 'family-drama', label: 'Family Drama' },
-  ],
-  documentary: [
-    { id: 'general', label: 'Classic / Mixed Documentary' },
-    { id: 'true-crime', label: 'True Crime' },
-    { id: 'nature', label: 'Nature & Wildlife' },
-  ],
-  ...EXPANDED_SUBGENRES_BY_GENRE,
-};
-
-const DEFAULT_GENRE = 'horror';
+import { CENTER_INDEX, FREE_SPACE_TEXT, DEFAULT_GENERAL_PERCENT } from './tropeSettings.js';
+export {
+  GENRES,
+  SUBGENRES_BY_GENRE,
+  CENTER_INDEX,
+  FREE_SPACE_TEXT,
+  GENERAL_PERCENT_OPTIONS,
+  DEFAULT_GENERAL_PERCENT,
+  TOTAL_TROPES_OPTIONS,
+  DEFAULT_TOTAL_TROPES,
+} from './tropeSettings.js';
 
 // Helper so the same short entry can be tagged with one genre + one or more
 // sub-genres within it (a "general" sub-genre tag is always eligible for any
@@ -1647,34 +1586,8 @@ function consolidateTropes(tropes) {
 
 export const TROPES = consolidateTropes(RAW_TROPES);
 
-export function tropeHasGenre(trope, genre) {
-  return !!trope.subgenresByGenre?.[genre];
-}
-
 export function tropeHasSubgenre(trope, genre, subgenre) {
   return !!trope.subgenresByGenre?.[genre]?.includes(subgenre);
-}
-
-export function getTropeSubgenres(trope, genre) {
-  return trope.subgenresByGenre?.[genre] || [];
-}
-
-export const CENTER_INDEX = 12; // middle of a 5x5 grid (0-indexed)
-export const FREE_SPACE_TEXT = 'FREE SPACE';
-
-// Host-configurable slider steps for how much of the board is drawn from the
-// general pool vs. the chosen sub-genre's specific pool.
-export const GENERAL_PERCENT_OPTIONS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-export const DEFAULT_GENERAL_PERCENT = 50;
-
-// Host-configurable size of the shared trope pool used to build every
-// player's board for a game -- a smaller pool means more overlap between
-// players' boards (more shared spaces to vote on).
-export const TOTAL_TROPES_OPTIONS = [25, 30, 35, 40, 50, 60];
-export const DEFAULT_TOTAL_TROPES = 40;
-
-export function getSubgenres(genre) {
-  return SUBGENRES_BY_GENRE[genre] || SUBGENRES_BY_GENRE[DEFAULT_GENRE];
 }
 
 function shuffle(arr) {

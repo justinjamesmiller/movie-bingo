@@ -86,15 +86,8 @@ body {
   gap: 0.6rem;
 }
 
-.subtitle {
-  color: var(--accent);
-  font-weight: normal;
-  font-size: 1rem;
-}
-
 /* Fixed box + flex centering so emoji glyph metrics can't change the button size across platforms */
-.icon-btn,
-.theme-toggle {
+.icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -109,6 +102,16 @@ body {
   font-size: 1.2rem;
   line-height: 1;
   cursor: pointer;
+}
+
+.problem-details pre {
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 #app {
@@ -405,6 +408,7 @@ label {
 
 input[type='text'],
 input[type='password'],
+.trope-recommendation-form input[type='email'],
 select {
   width: 100%;
   padding: 0.6rem 0.7rem;
@@ -438,6 +442,27 @@ select {
   flex-shrink: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.game-rules-fields fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 0.75rem 0;
+  padding: 0.25rem 0.75rem 0.75rem;
+}
+
+.team-standings {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  font-size: 0.9rem;
+}
+
+.team-select {
+  display: inline-block;
+  width: auto;
+  padding: 0.15rem 0.35rem;
+  font-size: 0.8rem;
 }
 
 .join-host-recovery-toggle {
@@ -493,12 +518,6 @@ select {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.75rem;
-}
-
-.error-text {
-  color: var(--danger);
-  width: 100%;
-  text-align: center;
 }
 
 .game-topbar {
@@ -740,6 +759,20 @@ select {
 .player-stats {
   margin-top: 0.15rem;
   font-size: 0.75rem;
+}
+
+.ready-check,
+.catch-up-panel {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+
+.catch-up-panel details {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin-bottom: 12px;
 }
 
 .tag {
@@ -1432,6 +1465,35 @@ select {
   overflow: hidden;
 }
 
+.modal-content.player-board-modal {
+  max-width: 680px;
+  padding: 1rem;
+}
+
+.player-board-browser {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 4px;
+}
+
+.player-board-browser .board-nav {
+  padding: 8px 0;
+  min-width: 0;
+}
+
+.bingo-board-read-only .bingo-cell {
+  cursor: default;
+}
+
+@media (max-width: 480px) {
+  .player-board-browser .bingo-cell {
+    padding: 0.2rem;
+    font-size: 0.6rem;
+    overflow-wrap: anywhere;
+  }
+}
+
 .modal-scroll-area {
   flex: 1 1 auto;
   min-height: 0;
@@ -1557,7 +1619,8 @@ body.reduce-motion .bingo-cell.call-hit-flash::before {
   padding: 0.4rem 0;
 }
 
-.scene-context-fields textarea {
+.scene-context-fields textarea,
+.trope-recommendation-form textarea {
   width: 100%;
   resize: vertical;
   padding: 0.5rem;

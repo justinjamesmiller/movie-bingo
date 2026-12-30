@@ -24,6 +24,58 @@ function pendingClaim(overrides = {}) {
 }
 
 describe('ClaimModal', () => {
+  it('explains that a lobby board swap resets readiness', () => {
+    render(
+      <ClaimModal
+        pendingClaim={pendingClaim({ kind: 'reroll' })}
+        started={false}
+        myId="p2"
+        players={players}
+        onAgree={vi.fn()}
+        onDisagree={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/ready status will also be cleared/)).toBeInTheDocument();
+  });
+
+  it('explains that an approved lobby addition stays unmarked', () => {
+    render(
+      <ClaimModal
+        pendingClaim={pendingClaim({ custom: true, poolOnly: true })}
+        myId="p2"
+        players={players}
+        onAgree={vi.fn()}
+        onDisagree={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/game pool unmarked; existing boards do not change/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '👍 Agree, add it' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '👎 Reject it' }));
+    expect(screen.getByRole('button', { name: 'Not suitable for this game' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Not on screen' })).toBeNull();
+  });
+
+  it('shows the chosen custom replacement and its consequences instead of a genre picker description', () => {
+    const onAgree = vi.fn();
+    render(
+      <ClaimModal
+        pendingClaim={pendingClaim({ kind: 'replace', custom: true, replacementText: 'Shoes on the couch' })}
+        myId="p2"
+        players={players}
+        onAgree={onAgree}
+        onDisagree={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Shoes on the couch')).toBeInTheDocument();
+    expect(screen.getByText(/bingos may be lost/)).toBeInTheDocument();
+    expect(screen.queryByText(/Replacement genre/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Agree, swap it out/ }));
+    expect(onAgree).toHaveBeenCalledOnce();
+  });
+
   it.each(['button', 'backdrop'])('dismisses from the %s without voting or cancelling', (target) => {
     const onClose = vi.fn();
     const onAgree = vi.fn();

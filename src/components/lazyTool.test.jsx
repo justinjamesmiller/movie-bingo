@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { lazyTool } from './lazyTool.jsx';
+import { lazyTool, preloadTools } from './lazyTool.jsx';
 
 describe('deferred tools', () => {
   it('contains a failed chunk and allows a successful retry', async () => {
@@ -18,6 +18,14 @@ describe('deferred tools', () => {
     } finally {
       logger.mockRestore();
     }
+  });
+  it('opens a preloaded tool without a loading state', async () => {
+    const load = vi.fn().mockResolvedValue({ default: () => <h3>Instant tool</h3> });
+    const Tool = lazyTool(load);
+    await preloadTools();
+    render(<Tool onCancel={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Instant tool' })).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
   });
   it('shows a cancellable loading state and forwards props when the module resolves', async () => {
     let resolve;

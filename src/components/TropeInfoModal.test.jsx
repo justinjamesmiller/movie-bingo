@@ -128,7 +128,9 @@ describe('TropeInfoModal', () => {
 
   it('falls back gracefully for a trope with no description', async () => {
     render(<TropeInfoModal text="Some custom player trope" marked={false} onConfirm={vi.fn()} onCancel={vi.fn()} />);
-    expect(await screen.findByText(/No explanation written for this one yet/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText("No explanation written for this one yet — go with the group's reading of it."),
+    ).toBeInTheDocument();
   });
 
   it('offers to submit an unmarked space to the group', () => {

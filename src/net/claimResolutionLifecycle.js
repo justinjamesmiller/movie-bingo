@@ -1,5 +1,6 @@
 import { assessClaimVotes } from '../utils/claimVoting.js';
 import { formatPlayerName } from '../utils/playerName.js';
+import { TEAM_INFO } from '../utils/teams.js';
 
 function approvedPlayersFromVotes(players, votes) {
   return Object.entries(votes)
@@ -28,10 +29,17 @@ export class ClaimResolutionLifecycle {
     if (!Array.isArray(state.bingoEvents)) state.bingoEvents = [];
     const firstBingo = state.bingoEvents.length === 0;
     const firstBingoIds = [];
+    const teams = state.teams?.mode === 'shared' ? state.teams : null;
+    const recordedTeams = new Set();
     for (const player of Object.values(state.players)) {
       const lines = this.context.getCompletedLines(player.marked);
       const newlyCompleted = lines.filter((line) => !previousBingoLines[player.id]?.has(line.join(',')));
       if (firstBingo && newlyCompleted.length > 0) firstBingoIds.push(player.id);
+      const team = teams && TEAM_INFO[player.team];
+      if (team) {
+        if (recordedTeams.has(player.team)) continue;
+        recordedTeams.add(player.team);
+      }
       for (let index = 0; index < newlyCompleted.length; index++) {
         const count = lines.length - newlyCompleted.length + index + 1;
         state.bingoEvents.push({
@@ -39,6 +47,7 @@ export class ClaimResolutionLifecycle {
           playerId: player.id,
           playerName: player.name,
           playerAvatar: player.avatar,
+          ...(team && { teamName: team.name }),
           count,
           claimId,
           newLines: newlyCompleted.length,
@@ -78,7 +87,22 @@ export class ClaimResolutionLifecycle {
 
     if (approved) {
       if (pendingClaim.kind === 'replace') {
-        this.context.beginReplacement(pendingClaim, approvedByText);
+        if (pendingClaim.replacementText) {
+          wagerFreedIds.push(
+            ...this.context.applyReplacement(
+              {
+                oldText: pendingClaim.text,
+                affectedIds: Object.keys(state.players),
+                removeOldFromPool: true,
+                custom: true,
+                approvedByText,
+              },
+              pendingClaim.replacementText,
+            ),
+          );
+        } else {
+          this.context.beginReplacement(pendingClaim, approvedByText);
+        }
       } else if (pendingClaim.kind === 'wagerChange') {
         const proposer = state.players[pendingClaim.byId];
         if (proposer) {
@@ -88,6 +112,7 @@ export class ClaimResolutionLifecycle {
             if (proposer.wagered.includes(index) || proposer.marked.includes(index)) continue;
             proposer.wagered.push(index);
           }
+          this.context.syncTeamBoard(proposer.id);
           this.context.logActivity(`🎯 ${formatPlayerName(proposer)} updated their wagers.${approvedByText}`);
         }
       } else if (pendingClaim.kind === 'reroll') {
@@ -96,10 +121,22 @@ export class ClaimResolutionLifecycle {
           proposer.board = this.context.buildPlayerBoard(state.tropePool, state.freeSpace);
           proposer.marked = state.freeSpace ? [this.context.centerIndex] : [];
           this.context.markAlreadyAcceptedTropes(proposer.board, proposer.marked, state.acceptedTropes);
+          if (!state.started) proposer.ready = false;
           if (proposer.wagered.length > 0) wagerFreedIds.push(proposer.id);
           proposer.wagered = [];
+          for (const id of this.context.syncTeamBoard(proposer.id)) wagerFreedIds.push(id);
           this.context.logActivity(`🔀 ${formatPlayerName(proposer)} was dealt a fresh board.${approvedByText}`);
         }
+      } else if (pendingClaim.kind === 'rules') {
+        const wageredIds = Object.values(state.players)
+          .filter((player) => player.wagered.length > 0)
+          .map((player) => player.id);
+        this.context.applyRules(pendingClaim.rules);
+        wagerFreedIds.push(...wageredIds.filter((id) => state.players[id].wagered.length === 0));
+        this.context.logActivity(`⚙️ The rules changed. ${pendingClaim.text}.${approvedByText}`);
+      } else if (pendingClaim.poolOnly) {
+        if (!state.tropePool.includes(pendingClaim.text)) state.tropePool.push(pendingClaim.text);
+        this.context.logActivity(`📝 "${pendingClaim.text}" was added to the trope pool, unmarked.${approvedByText}`);
       } else {
         for (const player of Object.values(state.players)) {
           const index = player.board.indexOf(pendingClaim.text);
@@ -180,14 +217,16 @@ export class ClaimResolutionLifecycle {
         }
       }
     } else if (['mark', 'unmark', 'replace'].includes(pendingClaim.kind)) {
-      for (const id of pendingClaim.proposedBy || [pendingClaim.byId])
-        this.context.superlativeStats(id).rejections += 1;
+      if (!pendingClaim.poolOnly) {
+        for (const id of pendingClaim.proposedBy || [pendingClaim.byId])
+          this.context.superlativeStats(id).rejections += 1;
+      }
       const proposers = (pendingClaim.proposedBy || [pendingClaim.byId]).map((id) =>
         formatPlayerName(state.players[id]),
       );
       const proposal =
         pendingClaim.kind === 'replace'
-          ? `replacing "${pendingClaim.text}"`
+          ? `replacing "${pendingClaim.text}"${pendingClaim.replacementText ? ` with "${pendingClaim.replacementText}" (unmarked)` : ''}`
           : pendingClaim.kind === 'unmark'
             ? `unmarking "${pendingClaim.text}"`
             : pendingClaim.custom
@@ -206,8 +245,12 @@ export class ClaimResolutionLifecycle {
       id: pendingClaim.claimId,
       text: pendingClaim.text,
       kind: pendingClaim.kind,
+      ...(pendingClaim.replacementText ? { replacementText: pendingClaim.replacementText } : {}),
+      ...(pendingClaim.poolOnly && { poolOnly: true }),
       approved,
       proposerIds: pendingClaim.proposedBy || [pendingClaim.byId],
+      participantIds: pendingClaim.participantIds || Object.keys(state.players),
+      voterIds: Object.keys(pendingClaim.votes),
       proposers: (pendingClaim.proposedBy || [pendingClaim.byId]).map((id) => ({
         id,
         name: state.players[id]?.name || 'Unknown player',
@@ -227,6 +270,8 @@ export class ClaimResolutionLifecycle {
       text: pendingClaim.text,
       kind: pendingClaim.kind,
       custom: !!pendingClaim.custom,
+      ...(pendingClaim.poolOnly && { poolOnly: true }),
+      ...(pendingClaim.replacementText ? { replacementText: pendingClaim.replacementText } : {}),
       byId: pendingClaim.byId,
       approved,
       approvedBy,

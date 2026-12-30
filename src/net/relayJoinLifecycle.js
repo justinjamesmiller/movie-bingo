@@ -16,6 +16,7 @@ export class RelayJoinLifecycle {
     subgenrePercents,
     movie,
     hostRecoveryPassword = '',
+    rules,
   ) {
     const client = this.client;
     const {
@@ -48,13 +49,15 @@ export class RelayJoinLifecycle {
       genrePercents,
       subgenrePercents,
       movie,
+      rules,
     );
-    await client._relayRequest('create', {
+    const created = await client._relayRequest('create', {
       code,
       playerId: client.myId,
       state: client.state,
       hostRecoveryPassword: hostRecoveryPassword || undefined,
     });
+    if (this.options.isValidReplicatedState(created?.state)) client.state = created.state;
     client._saveSession(code, trimmedName);
     await client._connectChannel(code);
     client._emitState();

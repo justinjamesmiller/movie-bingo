@@ -1,7 +1,6 @@
 export class RelayApi {
-  constructor(getSupabase, onGameplayMode) {
+  constructor(getSupabase) {
     this.getSupabase = getSupabase;
-    this.onGameplayMode = onGameplayMode;
   }
 
   async ensureAuthenticated() {
@@ -22,18 +21,32 @@ export class RelayApi {
   }
 
   async request(operation, values = {}, options = {}) {
+    const receipt = operation === 'create' ? getHostCaptchaReceipt() : null;
     const { data, error } = await this.getSupabase().functions.invoke('game-relay', {
-      body: { operation, ...values },
+      body: { operation, ...(receipt && { hostCaptchaReceipt: receipt }), ...values },
       ...options,
     });
     if (error) {
-      const failure = new Error(error.message || 'Could not reach the secure game relay.');
+      const failure = new Error((await getRelayErrorMessage(error)) || 'Could not reach the secure game relay.');
       failure.status = error.context?.status;
       failure.retryable = !error.context?.status || error.context.status >= 500;
       throw failure;
     }
     if (data?.error) throw new Error(data.error);
-    this.onGameplayMode(data?.gameplayMode === 'server');
     return data;
   }
 }
+
+async function getRelayErrorMessage(error) {
+  if (typeof error.context?.clone === 'function') {
+    try {
+      const body = await error.context.clone().json();
+      if (typeof body?.error === 'string') return body.error;
+      if (typeof body?.message === 'string') return body.message;
+    } catch {
+      // Fall back to the SDK error when the response body isn't JSON.
+    }
+  }
+  return error.message;
+}
+import { getHostCaptchaReceipt } from '../utils/hostCaptchaReceipt.js';

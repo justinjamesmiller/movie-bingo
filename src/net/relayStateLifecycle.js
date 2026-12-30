@@ -1,7 +1,6 @@
 export class RelayStateLifecycle {
-  constructor(client, { recordAwardTransitions, getSavedSession, clearSavedSession }) {
+  constructor(client, { getSavedSession, clearSavedSession }) {
     this.client = client;
-    this.recordAwardTransitions = recordAwardTransitions;
     this.getSavedSession = getSavedSession;
     this.clearSavedSession = clearSavedSession;
   }
@@ -14,15 +13,12 @@ export class RelayStateLifecycle {
       (watch !== client._viewWatch || (client._viewStarted && !client.state?.started))
     ) {
       clearTimeout(client._viewFlushTimer);
+      client._viewFlushTimer = null;
       client._pendingViews = [];
       client._viewBatch = null;
     }
     client._viewWatch = watch;
     client._viewStarted = !!client.state?.started;
-    if (!client._serverGameplayEnabled && client.state && client._isActiveHostId(client.myId)) {
-      this.recordAwardTransitions(client._lastAwardState, client.state);
-      client._lastAwardState = structuredClone(client.state);
-    }
     if (client.state && !Object.hasOwn(client.state.players, client.myId) && !client._pendingJoin) {
       this.clearSavedSession();
       client.onEvent({ type: 'kicked', reason: 'Your player session was recovered on another device.' });

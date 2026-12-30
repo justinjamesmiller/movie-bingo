@@ -40,9 +40,20 @@ export async function gateRelayRequest({
   }
   try {
     body = await timings.measure('validation', () => validateRelayPayload(body));
-  } catch {
+  } catch (error) {
     report('relay_payload_rejected', body?.operation, 400);
-    return respond({ error: 'Invalid relay payload.' }, 400);
+    const details = Array.isArray(error?.issues)
+      ? error.issues
+          .slice(0, 3)
+          .map((issue) => {
+            const path = issue.path
+              .map((part, index) => (typeof part === 'number' ? `[${part}]` : `${index ? '.' : ''}${part}`))
+              .join('');
+            return path ? `${path}: ${issue.message}` : issue.message;
+          })
+          .join('; ')
+      : '';
+    return respond({ error: details ? `Invalid relay payload (${details}).` : 'Invalid relay payload.' }, 400);
   }
   let response;
   try {

@@ -117,6 +117,8 @@ export class RelayMessageHandler {
           text: data.text,
           kind: data.kind,
           custom: !!data.custom,
+          poolOnly: !!data.poolOnly,
+          ...(typeof data.replacementText === 'string' ? { replacementText: data.replacementText } : {}),
           byId: data.byId,
           approved: data.approved,
           approvedBy: Array.isArray(data.approvedBy)

@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import CustomTropesEditor from './CustomTropesEditor.jsx';
 
 describe('CustomTropesEditor', () => {
-  it('lets hosts explicitly add and remove optional presets using the existing custom pool', () => {
+  it('lets hosts explicitly add and remove optional presets using the existing custom pool', async () => {
     const onChange = vi.fn();
-    const { rerender } = render(<CustomTropesEditor customTropes={[]} onChange={onChange} />);
+    const { container, rerender } = render(<CustomTropesEditor customTropes={[]} onChange={onChange} />);
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
     fireEvent.click(screen.getByText('Optional trope presets'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Unconvincing visual effects' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Unconvincing visual effects' }));
     expect(onChange).toHaveBeenCalledWith(['Unconvincing visual effects']);
     rerender(<CustomTropesEditor customTropes={['Unconvincing visual effects']} onChange={onChange} />);
     expect(screen.getByRole('checkbox', { name: 'Unconvincing visual effects' })).toBeChecked();
@@ -15,24 +16,24 @@ describe('CustomTropesEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
-  it('caps optional choices at the existing custom-trope limit while allowing removal', () => {
+  it('caps optional choices at the existing custom-trope limit while allowing removal', async () => {
     const customTropes = [
       'Unconvincing visual effects',
       ...Array.from({ length: 19 }, (_, index) => `Custom ${index}`),
     ];
     render(<CustomTropesEditor customTropes={customTropes} onChange={vi.fn()} />);
     fireEvent.click(screen.getByText('Optional trope presets'));
-    expect(screen.getByRole('checkbox', { name: 'A continuity error' })).toBeDisabled();
+    expect(await screen.findByRole('checkbox', { name: 'A continuity error' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'Unconvincing visual effects' })).toBeEnabled();
   });
 
   it.each(['Product placement', 'A slur is used', 'Alcohol, tobacco, or drugs are used'])(
     'offers "%s" as an explicit optional preset',
-    (text) => {
+    async (text) => {
       const onChange = vi.fn();
       render(<CustomTropesEditor customTropes={[]} onChange={onChange} />);
       fireEvent.click(screen.getByText('Optional trope presets'));
-      fireEvent.click(screen.getByRole('checkbox', { name: text }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: text }));
       expect(onChange).toHaveBeenCalledWith([text]);
     },
   );

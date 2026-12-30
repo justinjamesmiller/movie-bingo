@@ -2,21 +2,20 @@
 // data from IMDb) so a host can auto-populate this app's genre selection
 // from just a title instead of picking genres manually. Requests use the
 // authenticated Supabase proxy; the OMDb API key stays on the server.
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseClient } from './supabaseClient.js';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
-let lookupClient;
 let sessionRequest;
 
 async function lookupSession() {
-  lookupClient ||= createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   if (!sessionRequest) {
     sessionRequest = (async () => {
-      const { data, error } = await lookupClient.auth.getSession();
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.getSession();
       if (error) throw error;
       if (data.session) return data.session;
-      const signedIn = await lookupClient.auth.signInAnonymously();
+      const signedIn = await client.auth.signInAnonymously();
       if (signedIn.error) throw signedIn.error;
       if (!signedIn.data.session) throw new Error('Could not sign in for movie lookup.');
       return signedIn.data.session;
@@ -144,16 +143,4 @@ export async function getMovieDetails(imdbID) {
     genres,
     unmapped,
   };
-}
-
-// Convenience one-shot lookup (exact title match) kept for callers that just
-// want the first/best match without showing a picker.
-export async function lookupMovie(title) {
-  const trimmed = (title || '').trim();
-  if (!trimmed) throw new Error('Enter a movie or TV show title to search.');
-  const data = await omdbFetch('title', trimmed);
-  if (data.Response === 'False') throw new Error(data.Error || 'Title not found.');
-
-  const { genres, unmapped } = mapGenres(data.Genre);
-  return { title: data.Title, year: data.Year, type: data.Type, genres, unmapped };
 }

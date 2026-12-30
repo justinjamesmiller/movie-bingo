@@ -1,11 +1,18 @@
-import { createClient } from 'npm:@supabase/supabase-js@2.119.0';
+import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
 import { HOST_ONLY_ACTIONS, SERVER_GAMEPLAY_ACTIONS } from '../../../src/net/gameplayActions.js';
 import { executeGameplay } from './gameplay.js';
 import { gateRelayRequest } from './requestGate.js';
-import { reportSecurityEvent } from './securityEvents.js';
+import {
+  reportGameCreated,
+  reportSecurityEvent,
+  sendProblemReport,
+  sendTropeRecommendation,
+} from './securityEvents.js';
 import { broadcastMessages } from './broadcast.js';
 import { createPhaseTimings } from './performance.js';
 import { recordAwardTransitions } from '../../../src/utils/superlatives.js';
+import { isVerifiedHostAccount } from '../../../src/utils/hostAccount.js';
+import { requireHostCaptcha, verifyHostCaptcha } from './hostCaptcha.js';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -14,6 +21,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Expose-Headers': 'Retry-After',
+  // Without this, browsers repeat the preflight request before most game actions.
+  'Access-Control-Max-Age': '7200',
 };
 const MAX_ROOM_PLAYERS = 32;
 const RECOVERY_PASSWORD_ITERATIONS = 310000;
@@ -26,6 +35,7 @@ const service = createClient(supabaseUrl, serviceRoleKey, {
 });
 
 function json(body, status = 200, headers = {}) {
+  // Current clients ignore gameplayMode, but already-open older ones need it to keep using server gameplay.
   return new Response(JSON.stringify({ ...body, gameplayMode: 'server' }), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json', ...headers },
@@ -123,7 +133,13 @@ async function setHostRecoveryPassword(user, body) {
   }
   const { data: member } = await membershipQuery(code, user.id, playerId).maybeSingle();
   if (!member?.is_host || member.status !== 'active') return json({ error: 'An active host seat is required.' }, 403);
-  const { data: room } = await service.from('bingo_rooms').select('state').eq('code', code).maybeSingle();
+  const { data: room } = await service
+    .from('bingo_rooms')
+    .select('state, host_account_player_id')
+    .eq('code', code)
+    .maybeSingle();
+  if (room?.host_account_player_id)
+    return json({ error: 'This game uses its host account, not a recovery password.' }, 400);
   if (room?.state?.seatOrder?.[0] !== playerId || !room.state.hostIds?.includes(playerId)) {
     return json({ error: 'Only the original host can set the host recovery password.' }, 403);
   }
@@ -201,23 +217,44 @@ async function recoverHost(user, body) {
   return json({ playerId, isHost: true, status: 'active', revision: recovered.revision, state: recovered.state });
 }
 
-async function authenticate(request) {
+function bearerToken(request) {
   const authorization = request.headers.get('authorization');
-  if (!authorization?.startsWith('Bearer ')) return null;
-  const { data, error } = await service.auth.getUser(authorization.slice(7));
+  return authorization?.startsWith('Bearer ') ? authorization.slice(7) : null;
+}
+
+// Verifies the token signature locally with asymmetric signing keys; otherwise asks the auth server.
+async function identify(token) {
+  if (!token) return null;
+  const { data, error } = await service.auth.getClaims(token);
+  const claims = data?.claims;
+  return !error && claims?.role === 'authenticated' && claims.sub
+    ? { id: claims.sub, sessionId: claims.session_id }
+    : null;
+}
+
+async function authenticate(token) {
+  const { data, error } = await service.auth.getUser(token);
   return error ? null : data.user;
 }
+
+// Frequent in-game traffic, authorized by room membership, so a signed token is enough.
+const TOKEN_ONLY_OPERATIONS = new Set(['publish', 'heartbeat']);
 
 async function broadcast(code, message, sender) {
   return broadcastMessages(service, code, [message], sender);
 }
 
 async function createRoom(user, body) {
+  const accountHosted = isVerifiedHostAccount(user);
   const { code, playerId: hostPlayerId } = body;
-  const state = body.state && typeof body.state === 'object' ? { ...body.state, serverRevision: 0 } : body.state;
+  const state =
+    body.state && typeof body.state === 'object' ? { ...body.state, serverRevision: 0, accountHosted } : body.state;
   const recoveryPassword = body.hostRecoveryPassword;
   if (!validCode(code) || !validPlayerId(hostPlayerId) || !validState(state, code, hostPlayerId)) {
     return json({ error: 'Invalid room setup.' }, 400);
+  }
+  if (accountHosted && recoveryPassword != null && recoveryPassword !== '') {
+    return json({ error: 'Account-hosted games use your sign-in instead of a recovery password.' }, 400);
   }
   if (
     recoveryPassword != null &&
@@ -228,7 +265,7 @@ async function createRoom(user, body) {
   ) {
     return json({ error: 'Use a host recovery password between 2 and 128 characters.' }, 400);
   }
-  const recoveryPasswordHash = recoveryPassword ? await hashRecoveryPassword(recoveryPassword) : null;
+  const recoveryPasswordHash = !accountHosted && recoveryPassword ? await hashRecoveryPassword(recoveryPassword) : null;
   state.serverRevision = 0;
   const expiresAt = Number.isFinite(state.sessionExpiresAt)
     ? new Date(state.sessionExpiresAt).toISOString()
@@ -240,6 +277,8 @@ async function createRoom(user, body) {
     host_seen_at: new Date().toISOString(),
     host_recovery_player_id: recoveryPasswordHash ? hostPlayerId : null,
     host_recovery_password_hash: recoveryPasswordHash,
+    host_account_user_id: accountHosted ? user.id : null,
+    host_account_player_id: accountHosted ? hostPlayerId : null,
   });
   if (roomError) return json({ error: 'Could not create that game code.' }, 409);
   const { error: memberError } = await service.from('bingo_room_members').insert({
@@ -253,7 +292,127 @@ async function createRoom(user, body) {
     await service.from('bingo_rooms').delete().eq('code', code);
     return json({ error: 'Could not register the host seat.' }, 500);
   }
-  return json({ playerId: hostPlayerId, revision: 0 });
+  reportGameCreated(state, hostPlayerId, expiresAt);
+  return json({ playerId: hostPlayerId, revision: 0, state });
+}
+
+async function recommendTropes(user, body) {
+  const { data: member, error: memberError } = await membershipQuery(body.code, user.id, body.playerId).maybeSingle();
+  if (memberError) return json({ error: 'Could not check your player seat.' }, 500);
+  if (!member || member.status !== 'active') return json({ error: 'Active game membership is required.' }, 403);
+  const { data: room, error: roomError } = await service
+    .from('bingo_rooms')
+    .select('state, expires_at')
+    .eq('code', body.code)
+    .maybeSingle();
+  if (roomError) return json({ error: 'Could not check your game.' }, 500);
+  const expiresAt = Date.parse(room?.expires_at);
+  if (
+    !room ||
+    !Number.isFinite(expiresAt) ||
+    expiresAt <= Date.now() ||
+    !Object.hasOwn(room.state?.players || {}, body.playerId)
+  ) {
+    return json({ error: 'That game is no longer available for recommendations.' }, 410);
+  }
+  try {
+    await sendTropeRecommendation({
+      text: body.text,
+      email: body.email,
+      playerName: room.state.players[body.playerId].name,
+      code: body.code,
+      submissionId: body.submissionId,
+      part: body.part,
+    });
+  } catch (error) {
+    return json({ error: error.message }, error.status || 502);
+  }
+  return json({ sent: true });
+}
+
+async function reportProblem(user, body) {
+  const { code, playerId } = body;
+  let playerName;
+  // A report is still useful when the seat can't be verified, so only the name and code are dropped.
+  if (code && playerId) {
+    const { data: member } = await membershipQuery(code, user.id, playerId).maybeSingle();
+    if (member?.status === 'active') {
+      const { data: room } = await service.from('bingo_rooms').select('state').eq('code', code).maybeSingle();
+      playerName = room?.state?.players?.[playerId]?.name;
+    }
+  }
+  try {
+    await sendProblemReport({
+      text: body.text,
+      details: body.details,
+      email: body.email,
+      playerName,
+      code: playerName ? code : undefined,
+    });
+  } catch (error) {
+    return json({ error: error.message }, error.status || 502);
+  }
+  return json({ sent: true });
+}
+
+async function listHostGames(user, body) {
+  if (!isVerifiedHostAccount(user)) return json({ error: 'Sign in to view your hosted games.' }, 403);
+  let query = service
+    .from('bingo_rooms')
+    .select('code, state, expires_at, host_account_player_id')
+    .eq('host_account_user_id', user.id)
+    .gt('expires_at', new Date().toISOString())
+    .order('code')
+    .limit(11);
+  if (body.cursor) query = query.gt('code', body.cursor);
+  const { data: rooms, error } = await query;
+  if (error || !Array.isArray(rooms)) return json({ error: 'Could not load your hosted games.' }, 500);
+  const page = rooms.slice(0, 10);
+  const games = page
+    .filter(
+      (room) =>
+        Object.hasOwn(room.state?.players || {}, room.host_account_player_id) &&
+        room.state?.hostIds?.includes(room.host_account_player_id),
+    )
+    .map((room) => ({
+      code: room.code,
+      name: room.state.players[room.host_account_player_id].name,
+      movie: room.state?.movie?.title || null,
+      expiresAt: room.expires_at,
+      started: room.state?.started === true,
+      gameOver: room.state?.gameOver === true,
+    }));
+  return json({ games, nextCursor: rooms.length > 10 ? page.at(-1).code : null });
+}
+
+async function resumeHostGame(user, body) {
+  if (!isVerifiedHostAccount(user)) return json({ error: 'Sign in to resume your hosted game.' }, 403);
+  const { data: room, error } = await service
+    .from('bingo_rooms')
+    .select('host_account_player_id')
+    .eq('code', body.code)
+    .eq('host_account_user_id', user.id)
+    .maybeSingle();
+  if (error) return json({ error: 'Could not check your hosted game.' }, 500);
+  if (!room?.host_account_player_id) return json({ error: 'No hosted game was found for this account.' }, 404);
+  const { data: recovered, error: recoveryError } = await service.rpc('recover_bingo_host', {
+    p_code: body.code,
+    p_player_id: room.host_account_player_id,
+    p_user_id: user.id,
+    p_name: '',
+    p_expected_password_hash: null,
+  });
+  if (recoveryError) return json({ error: 'Could not resume your hosted game.' }, 500);
+  if (recovered?.error) return json({ error: 'That host seat is no longer available to resume.' }, 409);
+  if (!validPlayerId(recovered?.playerId) || !validState(recovered?.state, body.code, recovered.playerId)) {
+    return json({ error: 'Could not restore your host seat.' }, 500);
+  }
+  try {
+    await broadcast(body.code, { t: 'state', state: recovered.state }, recovered.playerId);
+  } catch {
+    reportSecurityEvent('relay_delivery_pending', 'resume-host-game', 200);
+  }
+  return json({ playerId: recovered.playerId, state: recovered.state, revision: recovered.revision });
 }
 
 async function joinRoom(user, body) {
@@ -380,6 +539,7 @@ async function processGameplay(code, playerId, action, userId, initialRoom, requ
     initialRoom,
     requestId,
     viewBatch,
+    defer: globalThis.EdgeRuntime && ((task) => globalThis.EdgeRuntime.waitUntil(task)),
   });
   return json(result.body, result.status);
 }
@@ -395,13 +555,11 @@ async function publish(user, body) {
   ) {
     return json({ error: 'Invalid relay message.' }, 400);
   }
-  const { data: member } = await membershipQuery(code, user.id, senderId).maybeSingle();
+  const [{ data: member }, { data: room }] = await Promise.all([
+    membershipQuery(code, user.id, senderId).maybeSingle(),
+    service.from('bingo_rooms').select('state, revision, expires_at, host_seen_at').eq('code', code).maybeSingle(),
+  ]);
   if (!member || member.status === 'revoked') return json({ error: 'Player is not a member of this game.' }, 403);
-  const { data: room } = await service
-    .from('bingo_rooms')
-    .select('state, revision, expires_at, host_seen_at')
-    .eq('code', code)
-    .maybeSingle();
   if (!room || new Date(room.expires_at).getTime() <= Date.now()) return json({ error: 'Game session expired.' }, 410);
 
   let outgoing = { ...message };
@@ -530,16 +688,34 @@ Deno.serve(async (request) => {
 
   try {
     const timings = createPhaseTimings();
-    const user = await timings.measure('authentication', () => authenticate(request));
-    if (!user) return json({ error: 'A valid anonymous-auth session is required.' }, 401);
+    const token = bearerToken(request);
+    const identity = await timings.measure('authentication', () => identify(token));
+    if (!identity) return json({ error: 'A valid authenticated session is required.' }, 401);
     return await gateRelayRequest({
       request,
       service,
-      userId: user.id,
+      userId: identity.id,
       timings,
       respond: json,
       handle: async (body) => {
+        const user = TOKEN_ONLY_OPERATIONS.has(body.operation) ? identity : await authenticate(token);
+        if (!user) return json({ error: 'A valid authenticated session is required.' }, 401);
+        if (body.operation === 'verify-host' || body.operation === 'create') {
+          try {
+            if (body.operation === 'verify-host') {
+              return json(await verifyHostCaptcha({ body, user, sessionId: identity.sessionId }));
+            }
+            await requireHostCaptcha({ receipt: body.hostCaptchaReceipt, user, sessionId: identity.sessionId });
+          } catch (error) {
+            if (!error.status) throw error;
+            return json({ error: error.message }, error.status);
+          }
+        }
         if (body.operation === 'create') return await createRoom(user, body);
+        if (body.operation === 'recommend-tropes') return await recommendTropes(user, body);
+        if (body.operation === 'report-problem') return await reportProblem(user, body);
+        if (body.operation === 'list-host-games') return await listHostGames(user, body);
+        if (body.operation === 'resume-host-game') return await resumeHostGame(user, body);
         if (body.operation === 'join') return await joinRoom(user, body);
         if (body.operation === 'set-host-recovery-password') return await setHostRecoveryPassword(user, body);
         if (body.operation === 'recover-host') return await recoverHost(user, body);

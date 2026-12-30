@@ -13,6 +13,7 @@ export default function PlayerManagementModal({
   onProposeProfile,
   onEditProfile,
   onViewStats,
+  onViewBoard,
   onBadgeProgress,
   onCancel,
 }) {
@@ -35,6 +36,11 @@ export default function PlayerManagementModal({
           <button className="btn" onClick={onViewStats}>
             📊 View Stats
           </button>
+          {onViewBoard && (
+            <button className="btn" onClick={onViewBoard}>
+              View Board
+            </button>
+          )}
           {isSelf && onBadgeProgress && (
             <button className="btn" onClick={onBadgeProgress}>
               Badge Progress

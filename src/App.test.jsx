@@ -53,11 +53,53 @@ let savedSession = null;
 let rejoinError = null;
 let savedSessionActive = true;
 let savedSessionCleared = 0;
+const hostAccount = {
+  client: {},
+  identity: { id: 'account-host' },
+  user: { id: 'account-host', email: 'host@example.com' },
+  loading: false,
+  error: '',
+  listGames: vi.fn().mockResolvedValue({ games: [], nextCursor: null }),
+  requestLink: vi.fn(),
+  signOut: vi.fn(),
+};
+vi.mock('./hooks/useHostAccount.js', () => ({ useHostAccount: () => hostAccount }));
+const verifyHost = vi.hoisted(() => vi.fn());
+const verificationIntegration = vi.hoisted(() => ({
+  enabled: false,
+  invoke: vi.fn(),
+  getSession: vi.fn(),
+}));
+vi.mock('./net/supabaseClient.js', () => ({
+  getSupabaseClient: async () => ({
+    auth: { getSession: verificationIntegration.getSession },
+    functions: { invoke: verificationIntegration.invoke },
+  }),
+}));
+vi.mock('./hooks/useHostVerification.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    useHostVerification: () =>
+      verificationIntegration.enabled ? actual.useHostVerification() : { verifyHost, challenge: null, cancel: vi.fn() },
+  };
+});
+vi.mock('./net/gameSessionStore.js', () => ({
+  getSavedSession: () => savedSession,
+  getSavedSnapshot: () => null,
+  clearSavedSession: () => {
+    savedSessionCleared += 1;
+    savedSession = null;
+  },
+}));
 
 vi.mock('./net/relay.js', () => {
   class GameClient {
     static getSavedSession() {
       return savedSession;
+    }
+
+    static getSavedSnapshot() {
+      return null;
     }
 
     static async isSavedSessionActive() {
@@ -96,11 +138,18 @@ vi.mock('./net/relay.js', () => {
       if (rejoinError) throw rejoinError;
       this.onState(clientState, 'p1');
     }
+    async resumeHostedGame(code) {
+      this.resumedCode = code;
+      this.onState(clientState, 'p1');
+    }
+
+    recommendPermanentTropes = vi.fn().mockResolvedValue(undefined);
 
     destroy = vi.fn();
     leaveGame = vi.fn();
     startGame() {}
     setWager = vi.fn();
+    setReady = vi.fn();
     claim = vi.fn();
     declareGameOver = vi.fn(() => {
       clientState.gameOver = true;
@@ -116,6 +165,8 @@ vi.mock('./net/relay.js', () => {
     setHostRecoveryPassword = vi.fn().mockResolvedValue({ ok: true });
     proposeAccept() {}
     proposeReplace() {}
+    proposeCustomTrope = vi.fn();
+    proposeBoardSwap = vi.fn();
     challengeTrope() {}
     recordTropeView = vi.fn();
     toggleCall = vi.fn((text) => {
@@ -141,6 +192,7 @@ vi.mock('./net/relay.js', () => {
 
 import App from './App.jsx';
 import { version as appVersion } from '../package.json';
+import { saveHostCaptchaReceipt } from './utils/hostCaptchaReceipt.js';
 import { isSoundMuted, setSoundMuted } from './utils/sound.js';
 
 async function hostTutorialView() {
@@ -153,6 +205,384 @@ async function hostTutorialView() {
 }
 
 describe('App', () => {
+  it('waits for the real verification flow and lazy CAPTCHA modal before creating a game', async () => {
+    verificationIntegration.enabled = true;
+    verificationIntegration.invoke
+      .mockResolvedValueOnce({ data: { required: true }, error: null })
+      .mockResolvedValueOnce({ data: { error: 'Challenge expired. Please retry.' }, error: null })
+      .mockResolvedValueOnce({ data: { required: false, receipt: 'verified-receipt' }, error: null });
+    const turnstile = { render: vi.fn().mockReturnValue('widget'), remove: vi.fn() };
+    vi.stubGlobal('turnstile', turnstile);
+    vi.stubEnv('VITE_TURNSTILE_SITE_KEY', 'test-site-key');
+    latestClient = undefined;
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    await screen.findByRole('heading', { name: 'Quick host verification' });
+    await waitFor(() => expect(turnstile.render).toHaveBeenCalledOnce());
+    expect(latestClient).toBeUndefined();
+    await act(async () => turnstile.render.mock.calls[0][1].callback('expired-token'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Challenge expired');
+    expect(latestClient).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
+    await waitFor(() => expect(turnstile.render).toHaveBeenCalledTimes(2));
+    await act(async () => turnstile.render.mock.calls[1][1].callback('fresh-token'));
+    await screen.findByText('Code: ABCD');
+    expect(screen.queryByRole('heading', { name: 'Quick host verification' })).toBeNull();
+    expect(verificationIntegration.invoke).toHaveBeenLastCalledWith('game-relay', {
+      body: { operation: 'verify-host', captchaToken: 'fresh-token' },
+      timeout: 15000,
+    });
+    expect(localStorage.getItem('movie-bingo-host-verification')).toBe('verified-receipt');
+  });
+
+  it('cancels the real CAPTCHA modal without creating a game and returns to usable host setup', async () => {
+    verificationIntegration.enabled = true;
+    verificationIntegration.invoke.mockResolvedValue({ data: { required: true }, error: null });
+    vi.stubEnv('VITE_TURNSTILE_SITE_KEY', '');
+    latestClient = undefined;
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    await screen.findByRole('heading', { name: 'Quick host verification' });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel', exact: true }));
+    await screen.findByText('Host verification cancelled.');
+    expect(latestClient).toBeUndefined();
+    expect(screen.queryByRole('heading', { name: 'Quick host verification' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Host Game' })).toBeEnabled();
+  });
+
+  it.each(['landing', 'saved seat', 'game'])(
+    'sends a problem report from %s with the previewed details and preserves failed text for retry',
+    async (location) => {
+      if (location === 'saved seat') savedSession = { code: 'ABCD', myId: 'p1', name: 'Ashley' };
+      if (location === 'game') await hostTutorialView();
+      else render(<App />);
+      verificationIntegration.invoke
+        .mockResolvedValueOnce({ data: { error: 'Delivery unavailable.' }, error: null })
+        .mockResolvedValueOnce({ data: { sent: true }, error: null });
+      const before = structuredClone(clientState);
+      fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }));
+      const description = await screen.findByLabelText('What happened?');
+      const details = document.querySelector('.problem-details pre').textContent;
+      fireEvent.change(description, { target: { value: ' My game froze. ' } });
+      fireEvent.change(screen.getByLabelText('Reply email (optional)'), { target: { value: 'reply@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Delivery unavailable');
+      expect(description).toHaveValue(' My game froze. ');
+      fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+      await screen.findByText('Report sent. Thank you!');
+      const expected = {
+        operation: 'report-problem',
+        text: 'My game froze.',
+        email: 'reply@example.com',
+        details,
+        ...(location !== 'landing' && { code: 'ABCD', playerId: 'p1' }),
+      };
+      expect(verificationIntegration.invoke.mock.calls.map((call) => call[1].body)).toEqual([expected, expected]);
+      expect(clientState).toEqual(before);
+      fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }));
+      expect(screen.queryByRole('heading', { name: 'Report a problem' })).toBeNull();
+    },
+  );
+
+  it('does not create a game when host verification is cancelled', async () => {
+    verifyHost.mockRejectedValueOnce(new Error('Host verification cancelled.'));
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    expect(await screen.findByText('Host verification cancelled.')).toBeInTheDocument();
+    expect(screen.queryByText('Code: ABCD')).toBeNull();
+  });
+
+  it('cancels startup before loading the game engine without creating a game, and allows another attempt', async () => {
+    latestClient = undefined;
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
+    await act(async () => {});
+    expect(latestClient).toBeUndefined();
+    expect(screen.queryByText('Code: ABCD')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Host Game' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    await screen.findByText('Code: ABCD');
+  });
+
+  it('resumes an account-owned game from the host account list without requesting a password', async () => {
+    clientState.accountHosted = true;
+    hostAccount.listGames.mockResolvedValue({
+      games: [{ code: 'ABCD', name: 'Host', movie: 'Film night', started: false, gameOver: false }],
+      nextCursor: null,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume ABCD' }));
+    await screen.findByText('Code: ABCD');
+    expect(latestClient.resumedCode).toBe('ABCD');
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Options', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Host Settings', exact: true }));
+    expect(screen.queryByRole('button', { name: /Host recovery password/ })).toBeNull();
+  });
+
+  it('opens permanent trope recommendations from Menu and sends them through the current player client', async () => {
+    await hostTutorialView();
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recommend Permanent Tropes' }));
+    const modal = await screen.findByRole('dialog', { name: 'Recommend Permanent Tropes' });
+    fireEvent.change(within(modal).getByLabelText('Your trope recommendations'), {
+      target: { value: 'General horror: unexplained footsteps.' },
+    });
+    fireEvent.click(within(modal).getByRole('button', { name: 'Send recommendations' }));
+    await screen.findByText('Recommendations sent for review. Thank you!');
+    expect(latestClient.recommendPermanentTropes).toHaveBeenCalledWith(
+      'General horror: unexplained footsteps.',
+      '',
+      expect.any(String),
+      1,
+    );
+    expect(latestClient.claim).not.toHaveBeenCalled();
+    expect(latestClient.resetGame).not.toHaveBeenCalled();
+  });
+
+  it('allows unsigned guest hosts while preserving account-free joins', () => {
+    hostAccount.user = null;
+    hostAccount.identity = null;
+    render(<App />);
+    expect(screen.getByRole('button', { name: 'Host Game' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Join Game' })).toBeEnabled();
+  });
+
+  it('leaves the local game when authentication changes instead of continuing as another identity', async () => {
+    const view = await hostTutorialView();
+    const previousClient = latestClient;
+    hostAccount.identity = null;
+    hostAccount.user = null;
+    view.rerender(<App />);
+    expect(previousClient.destroy).toHaveBeenCalled();
+    expect(screen.getByText('Your sign-in changed. Sign in again or rejoin the game.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join Game' })).toBeInTheDocument();
+  });
+  it('opens a read-only live board viewer for another player and switches boards', async () => {
+    clientState.started = true;
+    clientState.calls = { p2: 'Trope 3' };
+    clientState.players.p2.marked = [0];
+    clientState.players.p2.wagered = [1];
+    await hostTutorialView();
+    const bob = screen.getByText('🍿 Bob').closest('li');
+    fireEvent.click(within(bob).getByRole('button', { name: '🍿 Bob' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View Board' }));
+    const modal = await screen.findByRole('dialog', { name: 'Player boards' });
+    expect(within(modal).getByRole('heading', { name: "🍿 Bob's board" })).toBeInTheDocument();
+    expect(within(modal).getByRole('group', { name: 'Board space: Trope 1, accepted' })).toHaveClass('marked');
+    expect(within(modal).getByRole('group', { name: 'Board space: Trope 2, wagered' })).toHaveClass('wagered');
+    expect(within(modal).getByRole('group', { name: 'Board space: Trope 3, called' })).toHaveClass('called');
+    act(() => {
+      clientState.players.p2.marked.push(1);
+      latestClient.onState(clientState, 'p1');
+    });
+    expect(within(modal).getByRole('group', { name: 'Board space: Trope 2, accepted, wagered' })).toHaveClass('marked');
+    fireEvent.click(within(modal).getByRole('button', { name: 'Next player board' }));
+    expect(within(modal).getByRole('heading', { name: "🎬 Ashley's board" })).toBeInTheDocument();
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Player boards' })).toBeNull();
+    expect(latestClient.claim).not.toHaveBeenCalled();
+    expect(latestClient.setWager).not.toHaveBeenCalled();
+  });
+
+  it('lets a player mark themselves ready without requiring wagers or blocking the host', async () => {
+    await hostTutorialView();
+    latestClient.setReady.mockImplementation((ready) => {
+      clientState.players.p1.ready = ready;
+      latestClient.onState(clientState, 'p1');
+    });
+    expect(screen.getByRole('button', { name: 'Start Game' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: "I'm ready" }));
+    await screen.findByRole('button', { name: 'Not ready' });
+    expect(latestClient.setReady).toHaveBeenCalledWith(true);
+    expect(screen.getByText('1 / 2 players ready')).toBeInTheDocument();
+    expect(latestClient.setWager).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Not ready' }));
+    await screen.findByRole('button', { name: "I'm ready" });
+    expect(latestClient.setReady).toHaveBeenLastCalledWith(false);
+  });
+
+  it('surfaces readiness failures without showing false readiness', async () => {
+    await hostTutorialView();
+    latestClient.setReady.mockRejectedValue(new Error('Readiness could not be saved.'));
+    fireEvent.click(screen.getByRole('button', { name: "I'm ready" }));
+    await screen.findByText('Readiness could not be saved.');
+    expect(screen.getByRole('button', { name: "I'm ready" })).toBeEnabled();
+    expect(screen.getByText('0 / 2 players ready')).toBeInTheDocument();
+  });
+
+  it('shows missed completed votes without replacing an active vote and does not replay them after dismissal', async () => {
+    clientState.started = true;
+    await hostTutorialView();
+    const history = {
+      id: 'finished',
+      text: 'Trope 1',
+      kind: 'mark',
+      approved: true,
+      voterIds: ['p2'],
+      participantIds: ['p1', 'p2'],
+    };
+    act(() => {
+      clientState.claimHistory = [history, { ...history, id: 'pool-addition', text: 'Future trope', poolOnly: true }];
+      clientState.acceptedTropes = ['Trope 1'];
+      clientState.players.p1.marked = [0];
+      clientState.pendingClaim = {
+        claimId: 'next',
+        byId: 'p2',
+        text: 'Trope 2',
+        kind: 'mark',
+        votes: { p2: true },
+        totalPlayers: 2,
+      };
+      latestClient.onState(clientState, 'p1');
+    });
+    const summary = screen.getByRole('region', { name: 'Game catch-up' });
+    expect(within(summary).getByText('You missed a vote')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '👍 Agree, it happened' })).toBeInTheDocument();
+    fireEvent.click(within(summary).getByText('View catch-up'));
+    expect(within(summary).getByText(/"Trope 1": approved — you did not vote/)).toBeInTheDocument();
+    expect(within(summary).getByText(/Adding "Future trope" to the pool unmarked: approved/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss catch-up' }));
+    act(() => latestClient.onState(clientState, 'p1'));
+    expect(screen.queryByRole('region', { name: 'Game catch-up' })).toBeNull();
+  });
+
+  it('lets lobby players request a whole-board swap and review activity', async () => {
+    clientState.activityLog = [{ id: 'lobby-event', text: 'A player joined.', ts: Date.now() }];
+    await hostTutorialView();
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Options', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore & Stats', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Activity Feed/ }));
+    expect(await screen.findByText('A player joined.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Swap My Whole Board/ }));
+    expect(screen.getByText(/wagers and ready status will be cleared/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Ask the group/ }));
+    expect(latestClient.proposeBoardSwap).toHaveBeenCalledOnce();
+    act(() => latestClient.onEvent({ type: 'claimResolved', kind: 'reroll', approved: true, wagerFreed: true }));
+    expect(screen.queryByText(/Manage your wagers/i)).not.toBeInTheDocument();
+  });
+
+  it('submits a lobby custom trope as an unmarked pool addition', async () => {
+    clientState.started = false;
+    await hostTutorialView();
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Options', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Custom Trope/ }));
+    fireEvent.change(await screen.findByLabelText('Trope description'), { target: { value: 'A new lobby trope' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    expect(latestClient.proposeCustomTrope).toHaveBeenCalledWith('A new lobby trope', undefined, undefined, true);
+  });
+
+  it('submits an in-game custom trope as an unmarked pool addition', async () => {
+    clientState.started = true;
+    await hostTutorialView();
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Options', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Custom Trope/ }));
+    fireEvent.change(await screen.findByLabelText('Trope description'), { target: { value: 'New unmarked trope' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Add without claiming it happened' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    expect(latestClient.proposeCustomTrope).toHaveBeenCalledWith('New unmarked trope', undefined, undefined, true);
+    act(() =>
+      latestClient.onEvent({
+        type: 'claimResolved',
+        kind: 'mark',
+        custom: true,
+        poolOnly: true,
+        approved: true,
+        text: 'New unmarked trope',
+      }),
+    );
+    expect(
+      screen.getByText('📝 Custom trope "New unmarked trope" was added to the pool unmarked.'),
+    ).toBeInTheDocument();
+  });
+
+  it('submits a pool-wide custom swap and describes immediate approval and missed-vote catch-up accurately', async () => {
+    clientState.started = true;
+    clientState.tropePool.push('Off-board accepted trope');
+    clientState.acceptedTropes = ['Off-board accepted trope'];
+    await hostTutorialView();
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Options', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'My Tools', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit Custom Trope/ }));
+    fireEvent.change(await screen.findByLabelText('Trope description'), { target: { value: 'A new couch scene' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Replace an existing trope' }));
+    fireEvent.change(screen.getByLabelText('Trope to replace'), { target: { value: 'Off-board accepted trope' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    expect(latestClient.proposeCustomTrope).toHaveBeenCalledWith(
+      'A new couch scene',
+      undefined,
+      'Off-board accepted trope',
+    );
+    expect(screen.queryByLabelText('Trope description')).toBeNull();
+    act(() =>
+      latestClient.onEvent({
+        type: 'claimResolved',
+        kind: 'replace',
+        approved: true,
+        text: 'Off-board accepted trope',
+        replacementText: 'A new couch scene',
+        byId: 'p2',
+      }),
+    );
+    expect(screen.getByText(/was replaced with "A new couch scene", which starts unmarked/)).toBeInTheDocument();
+    expect(screen.queryByText(/proposer confirms/)).toBeNull();
+    act(() => {
+      clientState.claimHistory = [
+        {
+          id: 'custom-swap',
+          kind: 'replace',
+          text: 'Off-board accepted trope',
+          replacementText: 'A new couch scene',
+          approved: true,
+          voterIds: ['p2'],
+          participantIds: ['p1', 'p2'],
+        },
+      ];
+      latestClient.onState(clientState, 'p1');
+    });
+    fireEvent.click(screen.getByText('View catch-up'));
+    expect(
+      screen.getByText(/Replacing "Off-board accepted trope" with "A new couch scene" \(unmarked\): approved/),
+    ).toBeInTheDocument();
+  });
+
+  it('shows new activity and board updates on reconnect, but not on an uneventful reconnect', async () => {
+    clientState.started = true;
+    await hostTutorialView();
+    act(() => {
+      latestClient.onEvent({ type: 'connectionStatus', status: 'disconnected' });
+      latestClient.onEvent({ type: 'connectionStatus', status: 'connected' });
+      latestClient.onState(clientState, 'p1');
+    });
+    expect(screen.queryByRole('region', { name: 'Game catch-up' })).toBeNull();
+    act(() => {
+      latestClient.onEvent({ type: 'connectionStatus', status: 'disconnected' });
+      clientState.activityLog = [{ id: 'away', text: 'A player updated their wagers.' }];
+      clientState.players.p1.marked = [0];
+      latestClient.onState(clientState, 'p1');
+    });
+    expect(screen.queryByRole('region', { name: 'Game catch-up' })).toBeNull();
+    act(() => latestClient.onEvent({ type: 'connectionStatus', status: 'connected' }));
+    expect(screen.getByText('While you were away')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('View catch-up'));
+    expect(screen.getByText('New marks on your board: Trope 1.')).toBeInTheDocument();
+    expect(screen.getByText('A player updated their wagers.')).toBeInTheDocument();
+  });
+
   it('offers wagers by default and explains them without changing picks', async () => {
     await hostTutorialView();
     expect(screen.queryByRole('button', { name: /Optional Wagers|Choose Wagers/ })).toBeNull();
@@ -164,10 +594,10 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Board space: Trope 1' }));
     fireEvent.click(screen.getByRole('button', { name: '🎯 Wager this trope' }));
-    expect(latestClient.setWager).toHaveBeenCalledWith([0]);
+    expect(latestClient.setWager).toHaveBeenCalledWith([0], clientState.players.p1.board);
     fireEvent.click(screen.getByRole('button', { name: 'Board space: Trope 1, wagered' }));
     fireEvent.click(screen.getByRole('button', { name: '🎯 Remove wager' }));
-    expect(latestClient.setWager).toHaveBeenLastCalledWith([]);
+    expect(latestClient.setWager).toHaveBeenLastCalledWith([], clientState.players.p1.board);
   });
 
   it('shows pregame wagers immediately and accumulates rapid selections before server updates', async () => {
@@ -179,7 +609,24 @@ describe('App', () => {
       expect(screen.getByLabelText(`Board space: Trope ${index + 1}, wagered`)).toHaveClass('wagered');
     }
 
-    expect(latestClient.setWager.mock.calls).toEqual([[[0]], [[0, 1]], [[0, 1, 2]]]);
+    const board = clientState.players.p1.board;
+    expect(latestClient.setWager.mock.calls).toEqual([
+      [[0], board],
+      [[0, 1], board],
+      [[0, 1, 2], board],
+    ]);
+  });
+
+  it('clears optimistic wagers when a lobby board is re-dealt', async () => {
+    await hostTutorialView();
+    latestClient.setWager.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Board space: Trope 1' }));
+    fireEvent.click(screen.getByRole('button', { name: '🎯 Wager this trope' }));
+    expect(screen.getByLabelText('Board space: Trope 1, wagered')).toHaveClass('wagered');
+    const updated = structuredClone(clientState);
+    updated.players.p1.board[0] = 'New space';
+    act(() => latestClient.onState(updated, 'p1'));
+    expect(screen.getByLabelText('Board space: New space')).not.toHaveClass('wagered');
   });
 
   it('keeps the five-wager limit', async () => {
@@ -203,7 +650,7 @@ describe('App', () => {
     act(() => latestClient.onEvent({ type: 'gameReset' }));
     fireEvent.click(screen.getByRole('button', { name: 'Board space: Trope 1' }));
     fireEvent.click(screen.getByRole('button', { name: '🎯 Wager this trope' }));
-    expect(latestClient.setWager).toHaveBeenCalledWith([0]);
+    expect(latestClient.setWager).toHaveBeenCalledWith([0], clientState.players.p1.board);
   });
 
   it('does not submit a cancelled trope and forwards a confirmed live claim', async () => {
@@ -281,7 +728,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
     expect(latestClient.resetGame).not.toHaveBeenCalled();
     await openReset();
-    fireEvent.change(screen.getByLabelText('Total unique tropes in play'), { target: { value: '40' } });
+    fireEvent.change(screen.getByLabelText('Game difficulty'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reset Game', exact: true }));
     expect(latestClient.resetGame).toHaveBeenCalledTimes(1);
     expect(latestClient.resetGame.mock.calls[0][4]).toBe(40);
@@ -363,9 +810,26 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('status', { name: 'New awards' })).toBeNull());
   });
 
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    if (verificationIntegration.enabled) {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+    saveHostCaptchaReceipt(null);
+  });
 
   beforeEach(() => {
+    verificationIntegration.enabled = false;
+    verificationIntegration.invoke.mockReset();
+    verificationIntegration.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'account-host' } } },
+      error: null,
+    });
+    saveHostCaptchaReceipt(null);
+    hostAccount.user = { id: 'account-host', email: 'host@example.com' };
+    hostAccount.identity = { id: 'account-host' };
+    hostAccount.listGames.mockResolvedValue({ games: [], nextCursor: null });
     clientState = makeClientState();
     joinResult = null;
     hostError = null;
@@ -388,7 +852,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.click(screen.getByRole('button', { name: 'Browse a trope' }));
     expect(latestClient.recordTropeView).toHaveBeenCalledWith('Trope 1');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Explore your board' })).toBeNull());
     expect(screen.getByRole('heading', { name: 'Wager this trope?', exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
     expect(await screen.findByRole('dialog')).toHaveAccessibleName('Explore your board');
@@ -471,7 +935,7 @@ describe('App', () => {
       };
       latestClient.onState(clientState, 'p1');
     });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keep the group in earshot' })).toBeNull());
     expect(screen.getByRole('button', { name: /\bAgree\b/i })).toBeInTheDocument();
     act(() => {
       clientState.pendingClaim = null;
@@ -774,17 +1238,16 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: '👑 Add Host' })).toBeNull();
   });
 
-  it('passes the optional host recovery password to room creation without persisting it', async () => {
+  it('creates a game through the account without a separate recovery password', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
     render(<App />);
     fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
-    fireEvent.change(screen.getByLabelText('Host recovery password (optional)'), { target: { value: 'xy' } });
+    expect(screen.queryByLabelText('Host recovery password (optional)')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
     await screen.findByText('Code: ABCD');
 
-    expect(latestClient.hostOptions.at(-1)).toBe('xy');
-    expect(localStorage.getItem('movie-bingo-session') || '').not.toContain('xy');
-    expect(sessionStorage.getItem('movie-bingo-session') || '').not.toContain('xy');
+    expect(latestClient.hostOptions.at(-2)).toBe('');
+    expect(latestClient.hostOptions.at(-1)).toEqual({ winPatterns: ['lines'], teams: null });
   });
 
   it('returns to host setup and destroys the client when game creation fails', async () => {

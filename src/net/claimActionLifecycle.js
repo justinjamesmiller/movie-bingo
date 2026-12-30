@@ -4,6 +4,11 @@ export class ClaimActionLifecycle {
     this.context = claimLifecycle.context;
   }
 
+  rejectProposal(playerId, message) {
+    if (playerId === this.context.getPlayerId()) this.context.onEvent({ type: 'proposalRejected', message });
+    this.context.send({ t: 'proposalRejected', to: playerId, message });
+  }
+
   handleAction(playerId, action, player) {
     const lifecycle = this.claimLifecycle;
     const state = this.context.getState();
@@ -33,7 +38,7 @@ export class ClaimActionLifecycle {
       return true;
     }
     if (action.t === 'proposeBoardSwap') {
-      if (state.started && !state.gameOver && !state.pendingClaim) lifecycle.startClaim(playerId, '', 'reroll');
+      if (!state.gameOver && !state.pendingClaim) lifecycle.startClaim(playerId, '', 'reroll');
       return true;
     }
     if (action.t === 'claim') {
@@ -73,10 +78,47 @@ export class ClaimActionLifecycle {
       return true;
     }
     if (action.t === 'proposeCustom') {
-      if (state.gameOver || typeof action.text !== 'string') return true;
+      if (action.replaceText !== undefined) {
+        const text = typeof action.text === 'string' ? action.text.trim() : '';
+        if (
+          state.gameOver ||
+          !text ||
+          text.length > this.context.maxCustomTropeLength ||
+          text === this.context.freeSpaceText ||
+          state.tropePool.includes(text) ||
+          typeof action.replaceText !== 'string' ||
+          action.replaceText === this.context.freeSpaceText ||
+          !state.tropePool.includes(action.replaceText)
+        ) {
+          this.rejectProposal(playerId, 'Choose a new custom trope and an existing trope to replace.');
+          return true;
+        }
+        lifecycle.submitProposal(
+          playerId,
+          action.replaceText,
+          'replace',
+          { custom: true, replacementText: text },
+          action.sceneContext,
+        );
+        return true;
+      }
+      const poolOnly = !state.started || action.poolOnly === true;
+      if (state.gameOver || typeof action.text !== 'string') {
+        if (poolOnly) this.rejectProposal(playerId, 'This custom trope cannot be added to the current game.');
+        return true;
+      }
       const text = action.text.trim().slice(0, this.context.maxCustomTropeLength);
-      if (!text || text === this.context.freeSpaceText || state.tropePool.includes(text)) return true;
-      lifecycle.submitProposal(playerId, text, 'mark', { custom: true }, action.sceneContext);
+      if (!text || text === this.context.freeSpaceText || state.tropePool.includes(text)) {
+        if (poolOnly) this.rejectProposal(playerId, 'Choose a new custom trope that is not already in the game pool.');
+        return true;
+      }
+      lifecycle.submitProposal(
+        playerId,
+        text,
+        'mark',
+        { custom: true, ...(poolOnly && { poolOnly: true }) },
+        poolOnly ? undefined : action.sceneContext,
+      );
       return true;
     }
     if (action.t === 'proposeReplace') {

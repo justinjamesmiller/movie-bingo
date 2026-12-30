@@ -3,107 +3,9 @@
 // listed sub-genre receives the same 40 reusable scene beats with optional sub-genre
 // context, which guarantees every new pool is large enough for board generation
 // and every generated trope has a matching explanation/example.
-export const EXPANDED_GENRES = [
-  { id: 'adventure', label: 'Adventure' },
-  { id: 'animation', label: 'Animation' },
-  { id: 'biography', label: 'Biography' },
-  { id: 'family', label: 'Family' },
-  { id: 'history', label: 'History' },
-  { id: 'music', label: 'Music' },
-  { id: 'musical', label: 'Musical' },
-  { id: 'sport', label: 'Sport' },
-  { id: 'war', label: 'War' },
-  { id: 'western', label: 'Western' },
-  { id: 'tv', label: 'TV / Unscripted' },
-];
-
-export const EXPANDED_SUBGENRES_BY_GENRE = {
-  adventure: [
-    { id: 'general', label: 'Classic / Mixed Adventure' },
-    { id: 'pirate', label: 'Pirate' },
-    { id: 'treasure-hunt', label: 'Treasure Hunt' },
-    { id: 'survival', label: 'Survival' },
-    { id: 'adventure-epic', label: 'Adventure Epic' },
-  ],
-  animation: [
-    { id: 'general', label: 'Classic / Mixed Animation' },
-    { id: 'computer-animation', label: 'Computer Animation' },
-    { id: 'stop-motion', label: 'Stop-Motion' },
-    { id: 'anime', label: 'Anime' },
-    { id: 'adult-animation', label: 'Adult Animation' },
-  ],
-  biography: [
-    { id: 'general', label: 'Classic / Mixed Biography' },
-    { id: 'music-biopic', label: 'Music Biopic' },
-    { id: 'sports-biopic', label: 'Sports Biopic' },
-    { id: 'political-biopic', label: 'Political Biopic' },
-    { id: 'artist-biopic', label: 'Artist Biopic' },
-  ],
-  family: [
-    { id: 'general', label: 'Classic / Mixed Family' },
-    { id: 'family-comedy', label: 'Family Comedy' },
-    { id: 'family-adventure', label: 'Family Adventure' },
-    { id: 'children-fantasy', label: "Children's Fantasy" },
-    { id: 'family-animation', label: 'Family Animation' },
-  ],
-  history: [
-    { id: 'general', label: 'Classic / Mixed History' },
-    { id: 'historical-drama', label: 'Historical Drama' },
-    { id: 'historical-epic', label: 'Historical Epic' },
-    { id: 'historical-romance', label: 'Historical Romance' },
-    { id: 'historical-adventure', label: 'Historical Adventure' },
-  ],
-  music: [
-    { id: 'general', label: 'Classic / Mixed Music' },
-    { id: 'music-documentary', label: 'Music Documentary' },
-    { id: 'concert-film', label: 'Concert Film' },
-    { id: 'music-biopic', label: 'Music Career Biopic' },
-    { id: 'music-industry', label: 'Music Industry' },
-  ],
-  musical: [
-    { id: 'general', label: 'Classic / Mixed Musical' },
-    { id: 'musical-comedy', label: 'Musical Comedy' },
-    { id: 'musical-drama', label: 'Musical Drama' },
-    { id: 'animated-musical', label: 'Animated Musical' },
-    { id: 'jukebox-musical', label: 'Jukebox Musical' },
-  ],
-  sport: [
-    { id: 'general', label: 'Classic / Mixed Sport' },
-    { id: 'sports-drama', label: 'Sports Drama' },
-    { id: 'sports-comedy', label: 'Sports Comedy' },
-    { id: 'underdog-story', label: 'Underdog Story' },
-    { id: 'racing', label: 'Racing' },
-  ],
-  war: [
-    { id: 'general', label: 'Classic / Mixed War' },
-    { id: 'combat', label: 'Combat Film' },
-    { id: 'anti-war', label: 'Anti-War' },
-    { id: 'war-drama', label: 'War Drama' },
-    { id: 'prisoner-of-war', label: 'Prisoner-of-War' },
-  ],
-  western: [
-    { id: 'general', label: 'Classic / Mixed Western' },
-    { id: 'classic-western', label: 'Classic Western' },
-    { id: 'revisionist-western', label: 'Revisionist Western' },
-    { id: 'modern-western', label: 'Modern Western' },
-    { id: 'space-western', label: 'Space Western' },
-  ],
-  tv: [
-    { id: 'general', label: 'Classic / Mixed TV' },
-    { id: 'reality-tv', label: 'Reality TV' },
-    { id: 'cooking', label: 'Cooking' },
-    { id: 'dating', label: 'Dating' },
-    { id: 'game-show', label: 'Game Show' },
-    { id: 'medical', label: 'Medical' },
-    { id: 'talk-show', label: 'Talk Show' },
-    { id: 'news-magazine', label: 'News Magazine' },
-    { id: 'home-renovation', label: 'Home Renovation' },
-    { id: 'talent-competition', label: 'Talent Competition' },
-    { id: 'travel', label: 'Travel' },
-    { id: 'lifestyle', label: 'Lifestyle' },
-    { id: 'docuseries', label: 'Docuseries' },
-  ],
-};
+import { HOLIDAY_GENERAL_TROPES, HOLIDAY_TROPES_BY_SUBGENRE } from './holidayContent.js';
+import { EXPANDED_GENRES, EXPANDED_SUBGENRES_BY_GENRE } from './tropeSettings.js';
+export { EXPANDED_GENRES } from './tropeSettings.js';
 
 const BEATS = [
   {
@@ -325,6 +227,20 @@ export const EXPANDED_DESCRIPTIONS = {};
 
 for (const [key, context] of contextByKey) {
   const [genre, subgenre] = key.split(':');
+  if (genre === 'holiday') {
+    const specific = HOLIDAY_TROPES_BY_SUBGENRE[subgenre] || [];
+    const contextual = BEATS.slice(0, 40 - specific.length).map((beat) => ({
+      text: tropeText(context, beat),
+      what: `A ${context.toLowerCase()} movie beat where ${beat.what}.`,
+      example: `${beat.example} in a ${context.toLowerCase()} scene.`,
+    }));
+    const holidayBeats = subgenre === 'general' ? HOLIDAY_GENERAL_TROPES : [...contextual, ...specific];
+    for (const beat of holidayBeats) {
+      EXPANDED_TROPES.push({ text: beat.text, genre, subgenres: [subgenre] });
+      EXPANDED_DESCRIPTIONS[beat.text] = { what: beat.what, example: beat.example };
+    }
+    continue;
+  }
   for (const beat of BEATS) {
     const text = tropeText(context, beat);
     EXPANDED_TROPES.push({ text, genre, subgenres: [subgenre] });

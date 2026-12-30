@@ -49,6 +49,51 @@ describe('MovieLookup', () => {
     expect(screen.getByText('Selected title: Private screening')).toBeInTheDocument();
   });
 
+  it('shows a cancellable Wikidata retry and keeps the selected movie', async () => {
+    const onMovieSelected = vi.fn();
+    mocks.searchMovies.mockResolvedValue([
+      { imdbID: 'tt1', title: 'Terrifier 3', year: '2024', type: 'movie', poster: null },
+    ]);
+    mocks.getMovieDetails.mockResolvedValue({
+      title: 'Terrifier 3',
+      genres: ['horror'],
+      unmapped: [],
+      plot: 'Christmas Eve',
+    });
+    let signal;
+    mocks.getSuggestedSubgenres.mockImplementation((_id, _plot, options) => {
+      signal = options.signal;
+      options.onRetry();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          'abort',
+          () => {
+            options.onFallback('cancelled');
+            resolve([{ genre: 'holiday', subgenre: 'christmas' }]);
+          },
+          { once: true },
+        );
+      });
+    });
+    render(<MovieLookup onFound={vi.fn()} onMovieSelected={onMovieSelected} />);
+    fireEvent.change(screen.getByLabelText(/Look up a movie/i), { target: { value: 'Terrifier 3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Terrifier 3/ }));
+    expect(await screen.findByText(/Retrying sub-genre suggestions once/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel retry' }));
+    await waitFor(() =>
+      expect(onMovieSelected).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Terrifier 3',
+          genres: ['horror', 'holiday'],
+        }),
+      ),
+    );
+    expect(signal.aborted).toBe(true);
+    expect(screen.getByText(/Retry cancelled/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel retry' })).toBeNull();
+  });
+
   it('searches, selects a title, and applies compatible genre suggestions', async () => {
     const onFound = vi.fn();
     const onMovieSelected = vi.fn();
@@ -69,6 +114,7 @@ describe('MovieLookup', () => {
     mocks.getSuggestedSubgenres.mockResolvedValue([
       { genre: 'horror', subgenre: 'slasher' },
       { genre: 'comedy', subgenre: 'rom-com' },
+      { genre: 'holiday', subgenre: 'christmas' },
     ]);
     render(<MovieLookup onFound={onFound} onMovieSelected={onMovieSelected} allowManualTitle />);
 
@@ -78,9 +124,19 @@ describe('MovieLookup', () => {
 
     expect(await screen.findByText(/Picked "Example Show"/)).toBeInTheDocument();
     await waitFor(() =>
-      expect(mocks.getSuggestedSubgenres).toHaveBeenCalledWith('tt1', 'A zombie outbreak reaches a city.'),
+      expect(mocks.getSuggestedSubgenres).toHaveBeenCalledWith(
+        'tt1',
+        'A zombie outbreak reaches a city.',
+        expect.objectContaining({ signal: expect.any(AbortSignal), onRetry: expect.any(Function) }),
+      ),
     );
-    expect(onFound).toHaveBeenCalledWith(['horror'], [{ genre: 'horror', subgenre: 'slasher' }]);
+    expect(onFound).toHaveBeenCalledWith(
+      ['horror', 'holiday'],
+      [
+        { genre: 'horror', subgenre: 'slasher' },
+        { genre: 'holiday', subgenre: 'christmas' },
+      ],
+    );
     expect(onMovieSelected).toHaveBeenCalledWith({
       title: 'Example Show',
       year: '2024',
@@ -88,10 +144,13 @@ describe('MovieLookup', () => {
       poster: null,
       director: 'A Director',
       actors: 'An Actor',
-      genres: ['horror'],
+      genres: ['horror', 'holiday'],
       unmapped: [],
       imdbID: 'tt1',
-      subgenreSelections: [{ genre: 'horror', subgenre: 'slasher' }],
+      subgenreSelections: [
+        { genre: 'horror', subgenre: 'slasher' },
+        { genre: 'holiday', subgenre: 'christmas' },
+      ],
     });
     expect(screen.getByText(/Slasher/)).toBeInTheDocument();
 

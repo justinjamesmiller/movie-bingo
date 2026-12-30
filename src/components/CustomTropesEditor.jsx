@@ -1,15 +1,32 @@
-import { useState } from 'react';
-import { SHARED_TROPES } from '../data/sharedTropes.js';
+import { useEffect, useState } from 'react';
 
 const MAX_LENGTH = 60;
 const MAX_COUNT = 20;
-const OPTIONAL_PRESETS = SHARED_TROPES.filter((trope) => trope.optional);
 
 // Shared "add custom trope(s) before the game starts" editor used by both
 // the Host card and the Reset modal -- builds a plain string[] passed
 // straight through to hostGame/resetGame to be merged into the trope pool.
 export default function CustomTropesEditor({ customTropes, onChange }) {
   const [draft, setDraft] = useState('');
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presets, setPresets] = useState(null);
+  const [presetError, setPresetError] = useState('');
+
+  useEffect(() => {
+    if (!presetsOpen || presets) return;
+    let current = true;
+    setPresetError('');
+    import('../data/sharedTropes.js')
+      .then(({ SHARED_TROPES }) => {
+        if (current) setPresets(SHARED_TROPES.filter((trope) => trope.optional));
+      })
+      .catch(() => {
+        if (current) setPresetError('Could not load optional presets. Check your connection and refresh the page.');
+      });
+    return () => {
+      current = false;
+    };
+  }, [presetsOpen, presets]);
 
   function handleAdd() {
     const trimmed = draft.trim().slice(0, MAX_LENGTH);
@@ -66,9 +83,11 @@ export default function CustomTropesEditor({ customTropes, onChange }) {
           ))}
         </ul>
       )}
-      <details className="optional-trope-presets">
+      <details className="optional-trope-presets" onToggle={(event) => setPresetsOpen(event.currentTarget.open)}>
         <summary>Optional trope presets</summary>
-        {OPTIONAL_PRESETS.map((trope) => (
+        {presetsOpen && !presets && !presetError && <p role="status">Loading optional presets...</p>}
+        {presetError && <p role="alert">{presetError}</p>}
+        {(presets || []).map((trope) => (
           <label key={trope.text} className="optional-trope-choice" title={trope.what}>
             <input
               type="checkbox"

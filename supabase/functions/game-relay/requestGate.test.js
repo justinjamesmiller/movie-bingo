@@ -70,3 +70,19 @@ describe('authenticated relay request gate', () => {
     expect(handle).not.toHaveBeenCalled();
   });
 });
+
+it('identifies invalid field paths without returning submitted values', async () => {
+  const { input, handle } = fixture({
+    operation: 'join',
+    code: 'ABCD',
+    newSeat: 'not-a-boolean',
+    name: 'Valid name',
+  });
+  const response = await gateRelayRequest(input);
+  const body = await response.json();
+
+  expect(response.status).toBe(400);
+  expect(body.error).toContain('newSeat');
+  expect(body.error).not.toContain('not-a-boolean');
+  expect(handle).not.toHaveBeenCalled();
+});

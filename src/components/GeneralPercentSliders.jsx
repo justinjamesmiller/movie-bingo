@@ -1,4 +1,4 @@
-import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropes.js';
+import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropeSettings.js';
 import { balancedRatios, updateRatio } from '../utils/ratios.js';
 import RatioSliders from './RatioSliders.jsx';
 

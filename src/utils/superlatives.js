@@ -1,5 +1,15 @@
 import { getAlmostCompletedLines, getCompletedLines } from './bingoLines.js';
 
+const BOARD_ROWS = Array.from({ length: 5 }, (_, row) => Array.from({ length: 5 }, (_, col) => row * 5 + col));
+const BOARD_DIAGONALS = [
+  [0, 6, 12, 18, 24],
+  [4, 8, 12, 16, 20],
+];
+const BOARD_LINES = BOARD_ROWS.concat(
+  Array.from({ length: 5 }, (_, col) => Array.from({ length: 5 }, (_, row) => row * 5 + col)),
+  BOARD_DIAGONALS,
+);
+
 const SUPERLATIVE_DEFINITIONS = [
   ['First Bingo', 'Completed a bingo line before anyone else.', (m) => m.firstBingo],
   ['First Trope Accepted', 'Had a trope accepted by the group before anyone else.', (m) => m.firstAccepted],
@@ -306,19 +316,18 @@ const definitions = SUPERLATIVE_DEFINITIONS.map(([name, description, qualifies, 
   stage: awardStages[name] || 1,
   priority: SUPERLATIVE_DEFINITIONS.length - index,
 }));
+const definitionsByName = new Map(definitions.map((definition) => [definition.name, definition]));
 
-function nearestLineMissing(marked) {
-  const markedSet = new Set(marked);
-  const lines = Array.from({ length: 5 }, (_, row) => Array.from({ length: 5 }, (_, col) => row * 5 + col))
-    .concat(Array.from({ length: 5 }, (_, col) => Array.from({ length: 5 }, (_, row) => row * 5 + col)))
-    .concat([
-      [0, 6, 12, 18, 24],
-      [4, 8, 12, 16, 20],
-    ]);
-  const missing = lines
-    .map((line) => line.filter((index) => !markedSet.has(index)).length)
-    .filter((count) => count > 0);
-  return Math.min(5, ...missing);
+function nearestLineMissing(markedSet) {
+  let nearest = 5;
+  for (const line of BOARD_LINES) {
+    let missing = 0;
+    for (const index of line) {
+      if (!markedSet.has(index)) missing++;
+    }
+    if (missing > 0) nearest = Math.min(nearest, missing);
+  }
+  return nearest;
 }
 
 export function getSuperlativeMetrics(
@@ -327,27 +336,21 @@ export function getSuperlativeMetrics(
   personalStats = gameState.superlativeStats?.[player.id] || {},
   milestones = gameState.superlativeMilestones?.[player.id] || {},
 ) {
-  const acceptedIndexes = player.board.reduce((indexes, text, index) => {
-    if (
-      player.marked.includes(index) &&
-      (gameState.acceptedTropes.includes(text) || (gameState.freeSpace && index === 12))
-    ) {
-      indexes.push(index);
-    }
-    return indexes;
-  }, []);
-  const accepted = player.board.filter(
-    (text, index) => player.marked.includes(index) && gameState.acceptedTropes.includes(text),
-  ).length;
+  const markedSet = new Set(player.marked);
+  const acceptedTexts = new Set(gameState.acceptedTropes);
+  const acceptedIndexes = [];
+  let accepted = 0;
+  player.board.forEach((text, index) => {
+    if (!markedSet.has(index)) return;
+    const acceptedTrope = acceptedTexts.has(text);
+    if (acceptedTrope) accepted++;
+    if (acceptedTrope || (gameState.freeSpace && index === 12)) acceptedIndexes.push(index);
+  });
+  const acceptedIndexSet = new Set(acceptedIndexes);
   const playableSpaces = player.board.length - (gameState.freeSpace ? 1 : 0);
-  const bingos = getCompletedLines(acceptedIndexes).length;
-  const rows = Array.from({ length: 5 }, (_, row) => Array.from({ length: 5 }, (_, col) => row * 5 + col));
-  const diagonals = [
-    [0, 6, 12, 18, 24],
-    [4, 8, 12, 16, 20],
-  ];
+  const bingos = getCompletedLines(acceptedIndexes, gameState.winPatterns).length;
   const wagerHits = player.wagered.filter(
-    (index) => acceptedIndexes.includes(index) && (!gameState.freeSpace || index !== 12),
+    (index) => acceptedIndexSet.has(index) && (!gameState.freeSpace || index !== 12),
   ).length;
   return {
     accepted,
@@ -357,13 +360,13 @@ export function getSuperlativeMetrics(
     acceptedRatio: playableSpaces > 0 ? accepted / playableSpaces : 0,
     marked: player.marked.filter((index) => !gameState.freeSpace || index !== 12).length,
     bingos,
-    completedRows: rows.filter((line) => line.every((index) => acceptedIndexes.includes(index))).length,
-    completedDiagonals: diagonals.filter((line) => line.every((index) => acceptedIndexes.includes(index))).length,
-    acceptedCorners: [0, 4, 20, 24].filter((index) => acceptedIndexes.includes(index)).length,
-    almostBingos: getAlmostCompletedLines(acceptedIndexes).length,
+    completedRows: BOARD_ROWS.filter((line) => line.every((index) => acceptedIndexSet.has(index))).length,
+    completedDiagonals: BOARD_DIAGONALS.filter((line) => line.every((index) => acceptedIndexSet.has(index))).length,
+    acceptedCorners: [0, 4, 20, 24].filter((index) => acceptedIndexSet.has(index)).length,
+    almostBingos: getAlmostCompletedLines(acceptedIndexes, gameState.winPatterns).length,
     wagers: player.wagered.length,
     wagerHits,
-    nearestLineMissing: nearestLineMissing(acceptedIndexes),
+    nearestLineMissing: nearestLineMissing(acceptedIndexSet),
     views: personalStats.views || 0,
     submissions: personalStats.submissions || 0,
     rejections: personalStats.rejections || 0,
@@ -384,7 +387,7 @@ export function getSuperlativeMetrics(
     ).size,
     recentHits: gameState.acceptedTropes.slice(-3).filter((text) => {
       const index = player.board.indexOf(text);
-      return index !== -1 && player.marked.includes(index);
+      return index !== -1 && markedSet.has(index);
     }).length,
     lastAcceptedByMe: !!gameState.acceptedTropeProposers?.[gameState.acceptedTropes.at(-1)]?.includes(player.id),
     firstProposal: !!milestones.firstProposal && !milestones.firstProposalTied,
@@ -392,14 +395,6 @@ export function getSuperlativeMetrics(
     firstAccepted: !!milestones.firstAccepted && !milestones.firstAcceptedTied,
     firstWagerHit: !!milestones.firstWagerHit && !milestones.firstWagerHitTied,
   };
-}
-
-export function getPlayerSuperlative(player, gameState, personalStats, milestones) {
-  const metrics = getSuperlativeMetrics(player, gameState, personalStats, milestones);
-  const award = definitions
-    .filter((definition) => definition.kind === 'superlative' && definition.qualifies(metrics))
-    .sort((a, b) => b.stage - a.stage || b.score(metrics) - a.score(metrics) || b.priority - a.priority)[0];
-  return award ? { ...award, metrics } : null;
 }
 
 function superlativeCandidates(players, gameState) {
@@ -428,8 +423,7 @@ function superlativeCandidates(players, gameState) {
   return candidates;
 }
 
-export function getPlayerSuperlatives(players, gameState) {
-  const candidates = superlativeCandidates(players, gameState);
+function collectSuperlatives(candidates) {
   return Object.fromEntries(
     candidates
       .filter(({ eligible }) => eligible.length)
@@ -437,19 +431,22 @@ export function getPlayerSuperlatives(players, gameState) {
   );
 }
 
+export function getPlayerSuperlatives(players, gameState) {
+  return collectSuperlatives(superlativeCandidates(players, gameState));
+}
+
 export function getPlayerAwards(players, gameState) {
-  const superlatives = getPlayerSuperlatives(players, gameState);
-  const progressionNames = new Set(progressTracks.flatMap((track) => track.goals.map(([name]) => name)));
+  const candidates = superlativeCandidates(players, gameState);
+  const superlatives = collectSuperlatives(candidates);
   return Object.fromEntries(
-    players.map((player) => {
-      const metrics = getSuperlativeMetrics(player, gameState);
+    candidates.map(({ player, metrics }) => {
       const badges = progressTracks.flatMap((track) => {
         const qualified = track.goals.filter(([name, , available]) => {
-          const definition = definitions.find((entry) => entry.name === name);
+          const definition = definitionsByName.get(name);
           return definition.qualifies(metrics) && (!available || available(metrics));
         });
         const highest = qualified[qualified.length - 1];
-        const definition = highest && definitions.find((entry) => entry.name === highest[0]);
+        const definition = highest && definitionsByName.get(highest[0]);
         return definition ? [{ ...definition, metrics }] : [];
       });
       badges.push(
@@ -583,19 +580,21 @@ const progressTracks = [
   },
 ];
 
+const progressionNames = new Set(progressTracks.flatMap((track) => track.goals.map(([name]) => name)));
+
 export function getBadgeProgress(player, gameState) {
   const metrics = getSuperlativeMetrics(player, gameState);
   return progressTracks
     .flatMap((track, index) => {
       const goal = track.goals.find(([name, , available]) => {
-        const definition = definitions.find((entry) => entry.name === name);
+        const definition = definitionsByName.get(name);
         return definition.kind === 'badge' && (!available || available(metrics)) && !definition.qualifies(metrics);
       });
       if (!goal) return [];
       const [name, threshold] = goal;
       const target = typeof threshold === 'function' ? threshold(metrics) : threshold;
       if (target <= 0) return [];
-      const definition = definitions.find((entry) => entry.name === name);
+      const definition = definitionsByName.get(name);
       const value = Math.max(0, Math.min(target, metrics[track.metric] || 0));
       return [
         {

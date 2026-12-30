@@ -16,7 +16,10 @@ export class RelayTransport {
     const client = this.client;
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     this.onWake = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') {
+        if (client._pendingViews?.length) client.flushTropeViews();
+        return;
+      }
       client._checkConnection();
     };
     document.addEventListener('visibilitychange', this.onWake);
@@ -211,13 +214,7 @@ export class RelayTransport {
 
   announceSelf() {
     const client = this.client;
-    const me = client.state?.players?.[client.myId];
-    if (!me) return;
-    if (client._serverGameplayEnabled) return client._heartbeat().catch(() => {});
-    if (me.connected && client._currentHostId() === client.myId) {
-      client._send({ t: 'state', state: client.state });
-      return;
-    }
-    client._send({ t: 'rejoin', from: client.myId, name: me.name });
+    if (!client.state?.players?.[client.myId]) return;
+    return client._heartbeat().catch(() => {});
   }
 }

@@ -1,4 +1,4 @@
-import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropes.js';
+import { GENRES, SUBGENRES_BY_GENRE } from '../data/tropeSettings.js';
 
 // Shared multi-select genre + sub-genre picker used by both the Host card
 // (Landing.jsx) and the Reset modal (ResetModal.jsx) -- lets a game span

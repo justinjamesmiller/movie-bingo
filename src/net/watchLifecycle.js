@@ -1,4 +1,6 @@
 import { getCompletedLines } from '../utils/bingoLines.js';
+import { syncTeamBoard, teamMembers } from '../utils/teams.js';
+import { applyRules } from './rulesLifecycle.js';
 
 export function recordMarathonWatch(state) {
   if (!state.started) return;
@@ -8,7 +10,7 @@ export function recordMarathonWatch(state) {
     const tropes = player.board.filter(
       (text, index) => player.marked.includes(index) && state.acceptedTropes.includes(text),
     ).length;
-    const bingos = getCompletedLines(player.marked).length;
+    const bingos = getCompletedLines(player.marked, state.winPatterns).length;
     const wagerHits = player.wagered.filter((index) => player.marked.includes(index)).length;
     const calls = state.callStats?.[player.id] || {};
     return {
@@ -70,6 +72,7 @@ export class WatchLifecycle {
     for (const player of Object.values(state.players)) {
       player.board = this.context.buildPlayerBoard(state.tropePool, state.freeSpace);
       player.wagered = [];
+      player.ready = false;
       player.marked = state.freeSpace ? [this.context.centerIndex] : [];
     }
     Object.assign(state, {
@@ -92,6 +95,18 @@ export class WatchLifecycle {
       bingoEvents: [],
       activityLog: [],
     });
+    applyRules(
+      state,
+      {
+        winPatterns: action.winPatterns ?? state.winPatterns,
+        teams: action.teams === undefined ? state.teams : action.teams,
+      },
+      this.context.teamContext,
+    );
+    for (const player of Object.values(state.players)) {
+      const [first] = state.teams ? teamMembers(state, player.team) : [];
+      if (first?.id === player.id) syncTeamBoard(state, player.id);
+    }
     this.context.logActivity(
       state.marathon?.watches.length > 0
         ? `🏁 Watch ${state.marathon.watches.length} was added to the marathon standings.`
@@ -122,6 +137,9 @@ export class WatchLifecycle {
     if (!this.context.isActiveHostId(hostId)) return;
     const state = this.context.getState();
     const title = typeof movie?.title === 'string' ? movie.title.trim().slice(0, 120) : '';
+    if (!state.started && (title !== state.movie?.title || movie?.imdbID !== state.movie?.imdbID)) {
+      for (const player of Object.values(state.players)) player.ready = false;
+    }
     const themeSelection = this.context.sanitizeGenreSelection(movie?.genres, movie?.subgenreSelections);
     state.movie = title
       ? {

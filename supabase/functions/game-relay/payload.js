@@ -2,14 +2,18 @@ import { z as schema } from 'zod';
 import { AVATAR_OPTIONS } from '../../../src/data/avatars.js';
 import { GENRES, SUBGENRES_BY_GENRE, TOTAL_TROPES_OPTIONS } from '../../../src/data/tropes.js';
 import { SESSION_LIFETIME_OPTIONS } from '../../../src/data/session.js';
+import { WIN_PATTERN_OPTIONS } from '../../../src/utils/bingoLines.js';
+import { MAX_TEAMS, MIN_TEAMS } from '../../../src/utils/teams.js';
+import { MAX_RECOMMENDATION_PART_LENGTH } from '../../../src/utils/tropeRecommendations.js';
 
 export const MAX_RELAY_REQUEST_BYTES = 1_100_000;
 export const MAX_RELAY_READ_MS = 8000;
 
 export class RelayPayloadError extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, issues = undefined) {
     super(message);
     this.status = status;
+    this.issues = issues;
   }
 }
 
@@ -105,11 +109,28 @@ const percentages = schema.record(genre, schema.number().min(0).max(100).optiona
 const scene = schema
   .object({ note: schema.string().max(240).optional(), timestamp: schema.string().max(120).optional() })
   .strict();
+const winPatterns = schema
+  .array(schema.enum(WIN_PATTERN_OPTIONS.map((option) => option.id)))
+  .min(1)
+  .max(WIN_PATTERN_OPTIONS.length);
+const teams = schema
+  .object({
+    mode: schema.enum(['shared', 'combined']),
+    assignment: schema.enum(['random', 'host']),
+    count: schema.number().int().min(MIN_TEAMS).max(MAX_TEAMS),
+  })
+  .strict()
+  .nullable();
+const teamIndex = schema
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_TEAMS - 1);
 const movie = schema
   .object({
     title: schema.string().min(1).max(200),
-    year: schema.string().max(32).optional(),
-    type: schema.enum(['movie', 'series', 'episode']).optional(),
+    year: schema.string().max(32).nullable().optional(),
+    type: schema.enum(['movie', 'series', 'episode']).nullable().optional(),
     poster: schema
       .string()
       .max(2048)
@@ -119,9 +140,10 @@ const movie = schema
     imdbID: schema
       .string()
       .regex(/^tt\d{1,10}$/)
+      .nullable()
       .optional(),
-    director: schema.string().max(1000).optional(),
-    actors: schema.string().max(3000).optional(),
+    director: schema.string().max(1000).nullable().optional(),
+    actors: schema.string().max(3000).nullable().optional(),
     genres: schema.array(genre).max(GENRES.length).optional(),
     unmapped: schema.array(schema.string().max(100)).max(32).optional(),
     subgenreSelections: selections.optional(),
@@ -143,7 +165,8 @@ const setup = {
 const action = (type, fields = {}) => schema.object({ t: schema.literal(type), ...fields }).strict();
 const actions = schema.discriminatedUnion('t', [
   action('recordTropeView', { text }),
-  action('setWager', { indices: indexes }),
+  action('setWager', { indices: indexes, board: schema.array(text).length(25).optional() }),
+  action('setReady', { ready: schema.boolean() }),
   action('proposeWagerChange', { add: indexes, remove: indexes }),
   action('proposeBoardSwap'),
   action('start'),
@@ -153,7 +176,9 @@ const actions = schema.discriminatedUnion('t', [
   action('toggleCall', { text }),
   action('withdrawQueuedClaim', { queueId: token }),
   action('cancelClaim', { claimId: token }),
-  action('reset', setup),
+  action('reset', { ...setup, winPatterns: winPatterns.optional(), teams: teams.optional() }),
+  action('updateRules', { winPatterns, teams }),
+  action('setTeam', { targetId: playerId, team: teamIndex }),
   action('changeName', { name }),
   action('changeAvatar', { avatar }),
   action('proposeProfileChange', { targetId: playerId, name, avatar }),
@@ -166,7 +191,12 @@ const actions = schema.discriminatedUnion('t', [
   action('respondToBoardRecovery', { requestId: token }),
   action('cancelBoardRecovery', { requestId: token }),
   action('respondToProfileChange', { accept: schema.boolean() }),
-  action('proposeCustom', { text: text.refine((value) => value.length <= 60), sceneContext: scene.optional() }),
+  action('proposeCustom', {
+    text: text.refine((value) => value.length <= 60),
+    replaceText: text.optional(),
+    sceneContext: scene.optional(),
+    poolOnly: schema.boolean().optional(),
+  }),
   action('proposeReplace', { text, genre, subgenre: schema.string().max(64), sceneContext: scene.optional() }),
   action('chooseReplacement', { text }),
   action('cycleReplacement'),
@@ -194,9 +224,11 @@ const player = schema
     avatar: avatar.optional(),
     seat: count,
     connected: schema.boolean(),
+    ready: schema.boolean().optional(),
     board: schema.array(text).length(25),
     marked: indexes,
     wagered: schema.array(index).max(5),
+    team: teamIndex.optional(),
   })
   .passthrough();
 const contexts = schema
@@ -218,6 +250,9 @@ const state = schema
     freeSpace: schema.boolean(),
     started: schema.boolean(),
     gameOver: schema.boolean(),
+    accountHosted: schema.boolean().optional(),
+    winPatterns: winPatterns.optional(),
+    teams: teams.optional(),
     sessionExpiresAt: schema.number().int().min(0).max(8_640_000_000_000_000).optional(),
     movie: movie.nullable().optional(),
     pendingClaim: schema
@@ -225,13 +260,17 @@ const state = schema
         claimId: token,
         byId: playerId,
         text: schema.string().max(240),
-        kind: schema.enum(['mark', 'unmark', 'replace', 'wagerChange', 'reroll']),
+        kind: schema.enum(['mark', 'unmark', 'replace', 'wagerChange', 'reroll', 'rules']),
+        rules: schema.object({ winPatterns, teams }).strict().optional(),
         votes: schema.record(playerId, schema.boolean()),
         totalPlayers: schema.number().int().min(1).max(32),
         proposedBy: ids.optional(),
+        participantIds: ids.optional(),
         expiresAt: count.optional(),
         serverManaged: schema.boolean().optional(),
         custom: schema.boolean().optional(),
+        poolOnly: schema.boolean().optional(),
+        replacementText: text.refine((value) => value.length <= 60).optional(),
         add: indexes.optional(),
         remove: indexes.optional(),
         addTexts: schema.array(text).max(25).optional(),
@@ -334,8 +373,15 @@ const state = schema
         !Object.hasOwn(value.players, claim.byId) ||
         claim.votes[claim.byId] !== true ||
         Object.keys(claim.votes).length > claim.totalPlayers ||
+        (claim.kind === 'rules' && !claim.rules) ||
         (claim.kind === 'wagerChange' && (!claim.add || !claim.remove || !claim.addTexts || !claim.removeTexts)) ||
+        (claim.replacementText &&
+          (claim.kind !== 'replace' ||
+            !claim.custom ||
+            !value.tropePool.includes(claim.text) ||
+            value.tropePool.includes(claim.replacementText))) ||
         (claim.kind === 'replace' &&
+          !claim.replacementText &&
           (!claim.genre || !SUBGENRES_BY_GENRE[claim.genre]?.some((entry) => entry.id === claim.subgenre)))
       ) {
         context.addIssue({ code: 'custom', message: 'Invalid pending claim.' });
@@ -371,9 +417,11 @@ const messages = schema.discriminatedUnion('t', [
   message('reaction', { emoji: schema.enum(['👏', '😂', '😱', '🔥', '❤️']) }),
   message('resolved', {
     text: schema.string().max(240),
-    kind: schema.enum(['mark', 'unmark', 'replace', 'wagerChange', 'reroll']),
+    kind: schema.enum(['mark', 'unmark', 'replace', 'wagerChange', 'reroll', 'rules']),
     approved: schema.boolean(),
     custom: schema.boolean().optional(),
+    poolOnly: schema.boolean().optional(),
+    replacementText: text.refine((value) => value.length <= 60).optional(),
     byId: playerId,
     proposedBy: ids.optional(),
     approvedBy: schema.array(schema.object({ id: playerId, name, avatar: avatar.optional() }).strict()).max(32),
@@ -394,7 +442,47 @@ const messages = schema.discriminatedUnion('t', [
 ]);
 const operation = (type, fields = {}) => schema.object({ operation: schema.literal(type), code, ...fields }).strict();
 const schemas = schema.discriminatedUnion('operation', [
-  operation('create', { playerId, state, hostRecoveryPassword: password.optional() }),
+  schema
+    .object({
+      operation: schema.literal('verify-host'),
+      receipt: schema.string().max(2048).optional(),
+      captchaToken: schema.string().min(1).max(2048).optional(),
+      email: schema.email().max(254).optional(),
+    })
+    .strict(),
+  schema.object({ operation: schema.literal('list-host-games'), cursor: code.optional() }).strict(),
+  operation('resume-host-game'),
+  // Sent from the landing screen too, so the game seat is optional.
+  schema
+    .object({
+      operation: schema.literal('report-problem'),
+      code: code.optional(),
+      playerId: playerId.optional(),
+      text: schema
+        .string()
+        .max(1500)
+        .refine((value) => value.trim().length > 0),
+      details: schema.string().max(2000),
+      email: schema.email().max(254).optional(),
+    })
+    .strict(),
+  operation('recommend-tropes', {
+    playerId,
+    text: schema
+      .string()
+      .min(1)
+      .max(MAX_RECOMMENDATION_PART_LENGTH)
+      .refine((value) => value.trim().length > 0),
+    email: schema.email().max(254).optional(),
+    submissionId: schema.uuid(),
+    part: schema.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  }),
+  operation('create', {
+    playerId,
+    state,
+    hostRecoveryPassword: password.optional(),
+    hostCaptchaReceipt: schema.string().max(2048).optional(),
+  }),
   operation('join', {
     requestedPlayerId: playerId.optional(),
     newSeat: schema.boolean().optional(),
@@ -419,7 +507,7 @@ const schemas = schema.discriminatedUnion('operation', [
 export function validateRelayPayload(body) {
   validateStructure(body);
   const result = schemas.safeParse(body);
-  if (!result.success) throw new RelayPayloadError('Invalid relay payload.');
+  if (!result.success) throw new RelayPayloadError('Invalid relay payload.', 400, result.error.issues);
   if (
     body.operation === 'create' &&
     (body.state.code !== body.code || !Object.hasOwn(body.state.players, body.playerId))

@@ -2,9 +2,11 @@
 // trope count and wagered-trope hit rate, using data already fully
 // replicated to every client (no protocol changes needed beyond the
 // gameOver flag itself).
+import { useState } from 'react';
 import ModalShell from './ModalShell.jsx';
 import SuperlativeBadge from './SuperlativeBadge.jsx';
 import { formatPlayerName } from '../utils/playerName.js';
+import { buildRecapData, shareRecap } from '../utils/recapImage.js';
 
 export default function GameOverModal({
   players,
@@ -19,7 +21,26 @@ export default function GameOverModal({
   onCallScoreClick,
   onClose,
   watchState = {},
+  teamStandings = [],
+  board,
+  marked,
+  onPlayAgain,
 }) {
+  const [shareStatus, setShareStatus] = useState('');
+
+  async function handleShare() {
+    setShareStatus('Creating your recap…');
+    try {
+      const result = await shareRecap(
+        buildRecapData({ movie, players, bingoCounts, teamStandings, latestAwards }),
+        board && { board, marked },
+      );
+      setShareStatus(result === 'downloaded' ? 'Recap image saved.' : '');
+    } catch {
+      setShareStatus('Could not create the recap image.');
+    }
+  }
+
   const successfulCalls = Object.entries(watchState.acceptedCalls || {});
   const debates = (watchState.claimHistory || [])
     .filter((entry) => !entry.approved || entry.kind === 'unmark')
@@ -64,6 +85,24 @@ export default function GameOverModal({
           </button>
         )}
         <div className="modal-scroll-area">
+          {teamStandings.length > 0 && (
+            <section className="recap-highlights">
+              <h4>Team standings</h4>
+              <ul>
+                {[...teamStandings]
+                  .sort((left, right) => right.bingos - left.bingos)
+                  .map((entry) => (
+                    <li key={entry.team}>
+                      <strong>
+                        {entry.emoji} {entry.name}
+                      </strong>{' '}
+                      · {entry.bingos} bingo{entry.bingos === 1 ? '' : 's'} ·{' '}
+                      {entry.members.map((player) => formatPlayerName(player)).join(', ')}
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          )}
           {successfulCalls.length > 0 && (
             <section className="recap-highlights">
               <h4>Called it correctly</h4>
@@ -86,12 +125,14 @@ export default function GameOverModal({
               <ul>
                 {multiBingos.map((event) => (
                   <li key={`${event.playerId}:${event.claimId}`}>
-                    {formatPlayerName(
-                      players.find((player) => player.id === event.playerId) || {
-                        name: event.playerName,
-                        avatar: event.playerAvatar,
-                      },
-                    )}{' '}
+                    {event.teamName
+                      ? `${event.playerAvatar} ${event.teamName}`
+                      : formatPlayerName(
+                          players.find((player) => player.id === event.playerId) || {
+                            name: event.playerName,
+                            avatar: event.playerAvatar,
+                          },
+                        )}{' '}
                     · {event.newLines} lines completed at once ({event.totalLines} total)
                   </li>
                 ))}
@@ -104,7 +145,17 @@ export default function GameOverModal({
               <ul>
                 {debates.map((entry) => (
                   <li key={entry.id}>
-                    <strong>{entry.text}</strong> · {entry.approved ? 'Acceptance undone' : 'Not accepted'}
+                    <strong>{entry.text}</strong> ·{' '}
+                    {entry.replacementText
+                      ? 'Replacement rejected'
+                      : entry.kind === 'rules'
+                        ? 'Rule change rejected'
+                        : entry.approved
+                          ? 'Acceptance undone'
+                          : 'Not accepted'}
+                    {entry.replacementText && (
+                      <p className="hint">Proposed replacement: {entry.replacementText} (unmarked)</p>
+                    )}
                     <p className="hint">
                       {entry.proposerIds
                         .map((id) =>
@@ -172,6 +223,21 @@ export default function GameOverModal({
           </ul>
         </div>
         <p className="hint">🏆 most tropes marked · 🎉 most bingos · 🎯 most wagers hit</p>
+        <div className="claim-vote-buttons">
+          <button type="button" className="btn" onClick={handleShare}>
+            📤 Share recap
+          </button>
+          {onPlayAgain && (
+            <button type="button" className="btn primary" onClick={onPlayAgain}>
+              🔁 Play another
+            </button>
+          )}
+        </div>
+        {shareStatus && (
+          <p className="hint" role="status">
+            {shareStatus}
+          </p>
+        )}
         <button className="btn modal-footer" onClick={onClose}>
           Close
         </button>

@@ -24,6 +24,7 @@ export default function GameMenu({
   onResignHost,
   hostCount,
   onResetGame,
+  onEditRules,
   onEndGame,
   onResumeGame,
   onConfigureSession,
@@ -35,6 +36,7 @@ export default function GameMenu({
   advancedGameplay,
   onToggleAdvancedGameplay,
   onSubmitCustomTrope,
+  onRecommendTropes,
   onRequestBoardSwap,
   onShowMarathonStandings,
   onShowStatsDashboard,
@@ -44,6 +46,8 @@ export default function GameMenu({
   queueCount = 0,
   onShowClaimQueue,
   onAccessibility,
+  keepAwake,
+  onToggleKeepAwake,
   theme = 'dark',
   onToggleTheme,
 }) {
@@ -97,6 +101,11 @@ export default function GameMenu({
               </div>
             </div>
             <div className="game-menu-actions">
+              {onRecommendTropes && (
+                <button className="btn" onClick={() => pick(onRecommendTropes)}>
+                  Recommend Permanent Tropes
+                </button>
+              )}
               {(onStartTutorial || onPauseTutorial) && (
                 <button className="btn" onClick={() => pick(tutorialActive ? onPauseTutorial : onStartTutorial)}>
                   📖 {tutorialActive ? 'Pause tutorial' : 'Start tutorial'}
@@ -124,7 +133,7 @@ export default function GameMenu({
                   <button className="btn" onClick={() => pick(onShowAllTropes)}>
                     All Tropes ({tropePoolCount})
                   </button>
-                  {started && !gameOver && onShowClaimQueue && (
+                  {!gameOver && onShowClaimQueue && (
                     <button className="btn" onClick={() => pick(onShowClaimQueue)}>
                       Claim Queue ({queueCount})
                     </button>
@@ -132,11 +141,9 @@ export default function GameMenu({
                   <button className="btn" onClick={() => pick(onShowAllWagers)}>
                     🎯 All Wagers
                   </button>
-                  {started && (
-                    <button className="btn" onClick={() => pick(onShowActivityFeed)}>
-                      📜 Activity Feed
-                    </button>
-                  )}
+                  <button className="btn" onClick={() => pick(onShowActivityFeed)}>
+                    📜 Activity Feed
+                  </button>
                   <button className="btn" onClick={() => pick(onShowStatsDashboard)}>
                     📊 Game Stats
                   </button>
@@ -167,15 +174,21 @@ export default function GameMenu({
                       🎯 Manage Wagers
                     </button>
                   )}
-                  {started && !gameOver && (
+                  {!gameOver && (
                     <button className="btn" onClick={() => pick(onSubmitCustomTrope)}>
                       📝 Submit Custom Trope
                     </button>
                   )}
-                  {started && !gameOver && (
+                  {!gameOver && (
                     <button className="btn" onClick={() => pick(onRequestBoardSwap)}>
                       🔀 Swap My Whole Board
                     </button>
+                  )}
+                  {onToggleKeepAwake && (
+                    <label className="checkbox-label">
+                      <input type="checkbox" checked={keepAwake} onChange={onToggleKeepAwake} />
+                      Keep screen awake
+                    </label>
                   )}
                   <button className="btn" onClick={() => pick(onBoardFocus)}>
                     🔍 Board Focus
@@ -206,6 +219,11 @@ export default function GameMenu({
                   {!gameOver && (
                     <button className="btn" onClick={() => pick(onConfigureSession)}>
                       ⏳ Session Lifetime
+                    </button>
+                  )}
+                  {!gameOver && onEditRules && (
+                    <button className="btn" onClick={() => pick(onEditRules)}>
+                      🏆 Win patterns &amp; teams
                     </button>
                   )}
                   <button className="btn disagree" onClick={() => pick(onResetGame)}>

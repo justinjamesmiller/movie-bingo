@@ -7,7 +7,7 @@ export class ClaimInitiationLifecycle {
 
   startClaim(playerId, text, kind, meta = {}) {
     const state = this.context.getState();
-    if (['mark', 'unmark', 'replace'].includes(kind)) {
+    if (['mark', 'unmark', 'replace'].includes(kind) && !meta.poolOnly) {
       if (
         !state.acceptedTropes.length &&
         Object.values(state.superlativeStats || {}).every((stats) => !stats.submissions)
@@ -27,6 +27,7 @@ export class ClaimInitiationLifecycle {
       ...meta,
       votes: Object.fromEntries((meta.proposedBy || [playerId]).map((id) => [id, true])),
       totalPlayers: this.context.connectedCount(),
+      participantIds: Object.keys(state.players),
       expiresAt: createdAt + this.context.claimTimeoutMs,
       serverManaged: this.context.isServerMode(),
     };
@@ -49,7 +50,7 @@ export class ClaimInitiationLifecycle {
       return false;
     if (!Array.isArray(pendingClaim.proposedBy)) pendingClaim.proposedBy = [pendingClaim.byId];
     if (pendingClaim.proposedBy.includes(playerId)) return false;
-    this.context.superlativeStats(playerId).submissions += 1;
+    if (!pendingClaim.poolOnly) this.context.superlativeStats(playerId).submissions += 1;
     pendingClaim.proposedBy.push(playerId);
     if (scene) {
       pendingClaim.sceneContexts ||= [];

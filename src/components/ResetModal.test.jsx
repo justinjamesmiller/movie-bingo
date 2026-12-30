@@ -3,6 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import ResetModal from './ResetModal.jsx';
 
 describe('ResetModal', () => {
+  it('preserves custom pool sizes and lets the host choose a difficulty for the next watch', () => {
+    const onConfirm = vi.fn();
+    render(<ResetModal currentGenres={['horror']} currentTotalTropes={35} onConfirm={onConfirm} onCancel={vi.fn()} />);
+    expect(screen.getByLabelText('Game difficulty')).toHaveValue('35');
+    expect(screen.getByRole('option', { name: 'Custom — 35 tropes' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Total unique tropes in play')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Game' }));
+    expect(onConfirm.mock.calls[0][4]).toBe(35);
+    fireEvent.change(screen.getByLabelText('Game difficulty'), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Game' }));
+    expect(onConfirm.mock.calls[1][4]).toBe(30);
+  });
+
   it('submits the selected reset settings', () => {
     const onConfirm = vi.fn();
     render(
@@ -20,9 +33,12 @@ describe('ResetModal', () => {
     );
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Free center space' }));
-    fireEvent.change(screen.getByLabelText('Total unique tropes in play'), { target: { value: '40' } });
+    fireEvent.change(screen.getByLabelText('Game difficulty'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reset Game' }));
-    expect(onConfirm).toHaveBeenCalledWith(['horror'], [], true, { horror: 50 }, 40, [], { horror: 100 }, {}, null);
+    expect(onConfirm).toHaveBeenCalledWith(['horror'], [], true, { horror: 50 }, 40, [], { horror: 100 }, {}, null, {
+      winPatterns: ['lines'],
+      teams: null,
+    });
   });
 
   it('lets reset sliders change the submitted genre ratios', () => {
@@ -54,6 +70,7 @@ describe('ResetModal', () => {
       { horror: 70, comedy: 30 },
       {},
       null,
+      { winPatterns: ['lines'], teams: null },
     );
   });
 
@@ -86,6 +103,7 @@ describe('ResetModal', () => {
       { horror: 50, comedy: 50 },
       { horror: { general: 100 }, comedy: { general: 100 } },
       null,
+      { winPatterns: ['lines'], teams: null },
     );
   });
 

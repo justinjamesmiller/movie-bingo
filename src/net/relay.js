@@ -23,8 +23,9 @@ import { AVATAR_OPTIONS } from '../data/avatars.js';
 import { isValidDisagreeRationale } from '../data/disagreeRationales.js';
 import { DEFAULT_SESSION_LIFETIME_HOURS, SESSION_LIFETIME_OPTIONS } from '../data/session.js';
 import { getCompletedLines } from '../utils/bingoLines.js';
+import { joinTeam, syncTeamBoard } from '../utils/teams.js';
+import { RulesLifecycle, applyRules } from './rulesLifecycle.js';
 import { formatPlayerName } from '../utils/playerName.js';
-import { recordAwardTransitions } from '../utils/superlatives.js';
 import { RelayAuthority } from './relayAuthority.js';
 import { ClaimLifecycle } from './claimLifecycle.js';
 import { PlayerLifecycle } from './playerLifecycle.js';
@@ -62,6 +63,7 @@ const DISCONNECT_GRACE_MS = 120000;
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 15000;
 const HOST_HEARTBEAT_INTERVAL_MS = 20000;
+const VIEW_FLUSH_DELAY_MS = 15000;
 const VALID_GENRES = new Set(GENRES.map((g) => g.id));
 const VALID_GENERAL_PERCENTS = new Set(GENERAL_PERCENT_OPTIONS);
 const VALID_TOTAL_TROPES = new Set(TOTAL_TROPES_OPTIONS);
@@ -208,6 +210,8 @@ function shuffled(items) {
   return result;
 }
 
+const TEAM_CONTEXT = { buildPlayerBoard, markAlreadyAcceptedTropes, centerIndex: CENTER_INDEX, shuffle: shuffled };
+
 function createClaimLifecycleContext(client) {
   return {
     getState: () => client.state,
@@ -217,7 +221,9 @@ function createClaimLifecycleContext(client) {
     maxWagers: 5,
     maxCustomTropeLength: MAX_CUSTOM_TROPE_LENGTH,
     connectedCount: () => client._connectedCount(),
-    getCompletedLines,
+    getCompletedLines: (marked) => getCompletedLines(marked, client.state?.winPatterns),
+    syncTeamBoard: (playerId) => syncTeamBoard(client.state, playerId),
+    applyRules: (rules) => applyRules(client.state, rules, TEAM_CONTEXT),
     isActiveHostId: (playerId) => client._isActiveHostId(playerId),
     isHostId: (playerId) => client._isHostId(playerId),
     isValidGenre: (genre) => VALID_GENRES.has(genre),
@@ -271,6 +277,7 @@ function createWatchLifecycleContext(client) {
     markAlreadyAcceptedTropes,
     centerIndex: CENTER_INDEX,
     recordMarathonWatch,
+    teamContext: TEAM_CONTEXT,
     clearClaimTimeout: () => clearTimeout(client.claimTimeout),
     clearSavedSession: () => GameClient.clearSavedSession(),
     saveCurrentSession: () => client._saveCurrentSession(),
@@ -315,20 +322,20 @@ function createProgressLifecycle(client) {
   return client.progressLifecycle;
 }
 
+function createRulesLifecycle(client) {
+  client.rulesLifecycle = new RulesLifecycle(client, TEAM_CONTEXT);
+  return client.rulesLifecycle;
+}
+
 export class GameClient {
-  constructor({ onState, onEvent } = {}) {
+  constructor({ onState, onEvent, supabase } = {}) {
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
       throw new Error('Missing Supabase configuration. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (see README).');
     }
     this.onState = onState || (() => {});
     this.onEvent = onEvent || (() => {});
-    this.supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    this.relayApi = new RelayApi(
-      () => this.supabase,
-      (enabled) => {
-        this._serverGameplayEnabled = enabled;
-      },
-    );
+    this.supabase = supabase || createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    this.relayApi = new RelayApi(() => this.supabase);
     this.joinLifecycle = new RelayJoinLifecycle(this, {
       joinTimeoutMs: JOIN_TIMEOUT_MS,
       joinStatusPollIntervalMs: 1000,
@@ -361,7 +368,6 @@ export class GameClient {
     this._queuedActions = [];
     this._publishQueue = Promise.resolve();
     this._actionQueue = Promise.resolve();
-    this._serverGameplayEnabled = false;
     this._statePublishGeneration = 0;
     this._hostHeartbeatTimer = null;
     this.authority = new RelayAuthority(this);
@@ -382,7 +388,6 @@ export class GameClient {
       clearSavedSession: () => GameClient.clearSavedSession(),
     });
     this.stateLifecycle = new RelayStateLifecycle(this, {
-      recordAwardTransitions,
       getSavedSession: () => GameClient.getSavedSession(),
       clearSavedSession: () => GameClient.clearSavedSession(),
     });
@@ -402,6 +407,7 @@ export class GameClient {
       randomCode,
       markAlreadyAcceptedTropes,
       formatPlayerName,
+      joinTeam: (state, playerId, team) => joinTeam(state, playerId, team, TEAM_CONTEXT),
     });
     this.transportLifecycle = new RelayTransport(this, {
       channelPrefix: CHANNEL_PREFIX,
@@ -416,6 +422,7 @@ export class GameClient {
     createPlayerLifecycle(this);
     createPlayerStateLifecycle(this);
     createProgressLifecycle(this);
+    createRulesLifecycle(this);
     this._installLifecycleListeners();
   }
 
@@ -474,9 +481,9 @@ export class GameClient {
     return getSavedSession();
   }
 
-  static async isSavedSessionActive(savedSession) {
+  static async isSavedSessionActive(savedSession, authClient) {
     if (!savedSession?.code || !savedSession?.myId) return false;
-    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const supabase = authClient || createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     const { data: authData, error: authError } = await supabase.auth.getSession();
     if (authError) throw authError;
     if (!authData?.session) return false;
@@ -534,6 +541,7 @@ export class GameClient {
     subgenrePercents,
     movie,
     hostRecoveryPassword = '',
+    rules,
   ) {
     return this.joinLifecycle.hostGame(
       name,
@@ -547,6 +555,7 @@ export class GameClient {
       subgenrePercents,
       movie,
       hostRecoveryPassword,
+      rules,
     );
   }
 
@@ -559,6 +568,38 @@ export class GameClient {
     return this.joinLifecycle.joinGame(code, name, hostRecoveryPassword);
   }
 
+  async resumeHostedGame(code) {
+    await this._ensureAuthenticated();
+    const result = await this._relayRequest('resume-host-game', { code });
+    if (
+      !isValidReplicatedState(result?.state) ||
+      !isValidPlayerId(result.playerId) ||
+      result.state.code !== code ||
+      !Object.hasOwn(result.state.players, result.playerId) ||
+      !result.state.hostIds?.includes(result.playerId)
+    )
+      throw new Error('Could not restore your host seat.');
+    this.code = code;
+    this.myId = result.playerId;
+    this.state = result.state;
+    this._saveCurrentSession();
+    await this._connectChannel(code);
+    this._emitState();
+  }
+
+  async recommendPermanentTropes(text, email, submissionId, part) {
+    if (!this.code || !this.myId) throw new Error('Join a game before sending recommendations.');
+    await this._ensureAuthenticated();
+    const result = await this._relayRequest('recommend-tropes', {
+      code: this.code,
+      playerId: this.myId,
+      text,
+      ...(email && { email }),
+      submissionId,
+      part,
+    });
+    if (result?.sent !== true) throw new Error('Could not confirm delivery of your recommendations.');
+  }
   async _watchJoinApproval(code, playerId, name) {
     return this.joinLifecycle.watchJoinApproval(code, playerId, name);
   }
@@ -587,8 +628,12 @@ export class GameClient {
     return this.joinLifecycle.rejoinGame();
   }
 
-  setWager(indices) {
-    return this._dispatch({ t: 'setWager', indices });
+  setWager(indices, board) {
+    return this._dispatch({ t: 'setWager', indices, ...(board ? { board: [...board] } : {}) });
+  }
+
+  setReady(ready) {
+    return this._dispatch({ t: 'setReady', ready });
   }
 
   // Proposes adding and/or removing wagers after the game has started (e.g. a
@@ -627,12 +672,18 @@ export class GameClient {
   }
 
   recordTropeView(text) {
-    if (!this._serverGameplayEnabled) return this._dispatch({ t: 'recordTropeView', text });
     if (!this.state?.tropePool.includes(text)) return;
     this._pendingViews ||= [];
     if (this._pendingViews.length < 320) this._pendingViews.push(text);
-    clearTimeout(this._viewFlushTimer);
-    this._viewFlushTimer = setTimeout(() => this.flushTropeViews(), 300);
+    this._scheduleViewFlush();
+  }
+
+  // Views only feed end-of-game awards, so they ride on the next action or wait to be sent together.
+  _scheduleViewFlush() {
+    this._viewFlushTimer ||= setTimeout(() => {
+      this._viewFlushTimer = null;
+      this.flushTropeViews();
+    }, VIEW_FLUSH_DELAY_MS);
   }
 
   flushTropeViews() {
@@ -657,9 +708,11 @@ export class GameClient {
     genrePercents,
     subgenrePercents,
     movie,
+    rules,
   ) {
     this._dispatch({
       t: 'reset',
+      ...(rules && { winPatterns: rules.winPatterns, teams: rules.teams }),
       genres,
       subgenreSelections,
       freeSpace,
@@ -670,6 +723,15 @@ export class GameClient {
       subgenrePercents,
       movie,
     });
+  }
+
+  // Applies immediately in the lobby; mid-game it starts a player vote.
+  updateRules(rules) {
+    return this._dispatch({ t: 'updateRules', winPatterns: rules.winPatterns, teams: rules.teams });
+  }
+
+  setTeam(targetId, team) {
+    return this._dispatch({ t: 'setTeam', targetId, team });
   }
 
   // `genre`/`subgenre` here can be ANY genre/sub-genre in the whole registry,
@@ -728,10 +790,16 @@ export class GameClient {
   }
 
   // Submits a brand-new free-text trope (not part of the pre-built pool) for
-  // majority approval mid-game -- if approved it's added to the accepted
-  // list AND the trope pool (so it shows up in "All Tropes" going forward).
-  proposeCustomTrope(text, sceneContext) {
-    return this._dispatch({ t: 'proposeCustom', text, sceneContext });
+  // majority approval. An optional replacement swaps it into play unmarked;
+  // Lobby submissions can add to the pool without marking the trope.
+  proposeCustomTrope(text, sceneContext, replaceText, poolOnly = false) {
+    return this._dispatch({
+      t: 'proposeCustom',
+      text,
+      sceneContext,
+      ...(replaceText !== undefined ? { replaceText } : {}),
+      ...(poolOnly ? { poolOnly: true } : {}),
+    });
   }
 
   // Ephemeral -- not part of replicated game state, just a fire-and-forget
@@ -856,8 +924,7 @@ export class GameClient {
     return this.transportLifecycle.checkConnection();
   }
 
-  // Tells the rest of the table we're here, so a stale disconnected flag on our
-  // own seat gets cleared by whoever holds authority.
+  // Heartbeats the relay so it can clear a stale disconnected flag on our seat.
   _announceSelf() {
     return this.transportLifecycle.announceSelf();
   }
@@ -942,12 +1009,9 @@ export class GameClient {
     return this.presenceLifecycle.markDisconnected(peerId);
   }
 
-  // Decides whether an incoming full-state broadcast should replace ours. A
-  // strictly fresher revision always wins, so a client returning with a stale
-  // snapshot can't roll the table back. Otherwise only a client with a
-  // stronger claim to authority (a lower seat) can, and anyone else gets our
-  // state re-asserted at a higher revision -- which is what settles two
-  // clients briefly both believing they're host after a flaky reconnect.
+  // Decides whether an incoming full-state broadcast should replace ours. The
+  // relay numbers every committed snapshot, so a client returning with a stale
+  // one can't roll the table back.
   _shouldAcceptState(data) {
     return this.messagePolicy.shouldAcceptState(data);
   }
@@ -983,6 +1047,7 @@ export class GameClient {
     genrePercents = {},
     subgenrePercents = {},
     movie = null,
+    rules,
   ) {
     return this.membershipLifecycle.initHostState(
       code,
@@ -996,6 +1061,7 @@ export class GameClient {
       genrePercents,
       subgenrePercents,
       movie,
+      rules,
     );
   }
 
@@ -1050,6 +1116,7 @@ export class GameClient {
     if (this.playerLifecycle.handleAction(fromId, action, player)) return;
     if (this.membershipLifecycle?.handleHostAction(fromId, action)) return;
     if (this.playerStateLifecycle.handleAction(fromId, action, player)) return;
+    if (this.rulesLifecycle.handleAction(fromId, action)) return;
 
     if (action.t === 'start') {
       this.watchLifecycle.start(fromId);
@@ -1140,6 +1207,7 @@ export function applyServerGameAction(snapshot, playerId, action, viewBatch) {
       createPlayerLifecycle(engine);
       createPlayerStateLifecycle(engine);
       createProgressLifecycle(engine);
+      createRulesLifecycle(engine);
       return engine;
     },
     CLAIM_TIMEOUT_MS,

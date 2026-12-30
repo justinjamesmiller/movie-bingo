@@ -6,7 +6,7 @@ describe('ClaimLifecycle replacement actions', () => {
     const state = {
       gameOver: false,
       players: {
-        p1: { id: 'p1', name: 'Alex', board: ['Old trope'], marked: [0], wagered: [0] },
+        p1: { id: 'p1', name: 'Alex', ready: true, board: ['Old trope'], marked: [0], wagered: [0] },
       },
       calls: { p1: 'Old trope' },
       tropePool: ['Old trope'],
@@ -33,9 +33,10 @@ describe('ClaimLifecycle replacement actions', () => {
     new ClaimLifecycle(context).handleReplacementAction('p1', { t: 'chooseReplacement', text: 'New trope' });
 
     expect(state.players.p1.board).toEqual(['New trope']);
+    expect(state.players.p1.ready).toBe(false);
     expect(state.players.p1.marked).toEqual([]);
     expect(state.players.p1.wagered).toEqual([]);
-    expect(state.tropePool).toContain('New trope');
+    expect(state.tropePool).toEqual(['Old trope', 'New trope']);
     expect(state.acceptedTropes).toEqual([]);
     expect(state.pendingReplacement).toBeNull();
     expect(state.callHistory.p1).toContainEqual(expect.objectContaining({ text: 'Old trope', status: 'replaced' }));

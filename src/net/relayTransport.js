@@ -69,6 +69,15 @@ export class RelayTransport {
     const { channelPrefix, connectTimeoutMs } = this.options;
     await client._ensureAuthenticated();
     client.code = code;
+    // supabase.channel() hands back any channel still registered for this topic,
+    // and that one can't be subscribed again, so it has to be fully removed first.
+    const stale = client.supabase.getChannels().find((c) => c.topic === `realtime:${channelPrefix}${code}`);
+    if (stale) {
+      // Detach first so its CLOSED status doesn't schedule another reconnect.
+      if (client.channel === stale) client.channel = null;
+      await client.supabase.removeChannel(stale);
+      if (client._destroyed) return;
+    }
     return new Promise((resolve, reject) => {
       const channel = client.supabase.channel(channelPrefix + code, {
         config: { private: true, broadcast: { self: false }, presence: { key: client.myId } },
@@ -190,7 +199,6 @@ export class RelayTransport {
       return;
     }
     if (client._destroyed || client._reconnectPaused || client.code !== code) return;
-    if (oldChannel && oldChannel !== client.channel) client.supabase.removeChannel(oldChannel);
     if (membership.state.serverRevision >= client.state.serverRevision) client.state = membership.state;
     client.state.players[client.myId].connected = true;
     client._emitState();

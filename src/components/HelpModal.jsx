@@ -331,8 +331,9 @@ export default function HelpModal({ onClose }) {
           </p>
           <h4>🧑‍🎤 Avatars</h4>
           <p className="hint">
-            Tap your own name in the Players list to open player options, then choose Edit Name &amp; Avatar. Your
-            avatar shows up in claim prompts and the final recap so everyone can tell you apart at a glance.
+            Tap your own name in the Players list to open player options, then choose Edit Name &amp; Avatar. Scroll the
+            list to browse avatars grouped by genre and holiday. Your avatar shows up in claim prompts and the final
+            recap so everyone can tell you apart at a glance.
           </p>
 
           <h4>🎉 Quick Reactions</h4>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AVATAR_OPTIONS } from '../data/avatars.js';
+import { AVATAR_GROUPS, AVATAR_OPTIONS } from '../data/avatars.js';
 import ModalShell from './ModalShell.jsx';
 
 export default function ChangeNameModal({
@@ -29,17 +29,24 @@ export default function ChangeNameModal({
         />
         <fieldset className="field-group">
           <legend>Avatar</legend>
-          <div className="avatar-grid">
-            {AVATAR_OPTIONS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={`avatar-option${avatar === option ? ' selected' : ''}`}
-                aria-pressed={avatar === option}
-                onClick={() => setAvatar(option)}
-              >
-                {option}
-              </button>
+          <div className="avatar-picker">
+            {AVATAR_GROUPS.map((group) => (
+              <div key={group.label} role="group" aria-label={group.label}>
+                <div className="avatar-group-label">{group.label}</div>
+                <div className="avatar-grid">
+                  {group.avatars.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`avatar-option${avatar === option ? ' selected' : ''}`}
+                      aria-pressed={avatar === option}
+                      onClick={() => setAvatar(option)}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </fieldset>

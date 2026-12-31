@@ -56,7 +56,14 @@ class FakeChannel {
     this._leaveHandlers = [];
   }
 
+  get topic() {
+    return `realtime:${this.name}`;
+  }
+
   on(type, filter, cb) {
+    if (type === 'presence' && this.state === 'joined') {
+      throw new Error(`cannot add \`presence\` callbacks for ${this.topic} after \`subscribe()\`.`);
+    }
     if (type === 'broadcast') this._broadcastHandlers.push(cb);
     else if (type === 'presence' && filter?.event === 'leave') this._leaveHandlers.push(cb);
     return this;
@@ -126,6 +133,7 @@ class FakeChannel {
 
 export function createClient() {
   const identity = { user: null };
+  const channels = new Map();
   const authListeners = new Set();
   function authChanged(event) {
     for (const callback of authListeners) callback(event, identity.user ? { user: identity.user } : null);
@@ -561,11 +569,19 @@ export function createClient() {
         return { data: { error: `Unsupported operation: ${operation}` }, error: null };
       },
     },
+    // Like realtime-js, a topic that's still registered returns the same channel.
     channel(name, config) {
+      if (channels.has(name)) return channels.get(name);
       const presenceKey = config?.config?.presence?.key;
-      return new FakeChannel(name, presenceKey, identity.user?.id, config?.config?.private === true);
+      const channel = new FakeChannel(name, presenceKey, identity.user?.id, config?.config?.private === true);
+      channels.set(name, channel);
+      return channel;
+    },
+    getChannels() {
+      return [...channels.values()];
     },
     removeChannel(channel) {
+      if (channels.get(channel.name) === channel) channels.delete(channel.name);
       channel.state = 'closed';
       const peers = bus.get(channel.name);
       if (!peers) return;

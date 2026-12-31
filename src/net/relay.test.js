@@ -3366,6 +3366,23 @@ describe('GameClient connection stability', () => {
     expect(guest.state.players[host.myId].name).toBe('Alice online');
   });
 
+  it('recovers when the old channel rejoins by itself while a foreground reconnect is in flight', async () => {
+    const { host, guest } = await twoPlayerGame();
+    const oldChannel = guest.client.channel;
+    oldChannel.simulateStatus('CHANNEL_ERROR');
+    const recovery = guest.client._checkConnection();
+    oldChannel.simulateStatus('SUBSCRIBED');
+    await recovery;
+    await flush();
+
+    expect(guest.client.channel).not.toBe(oldChannel);
+    expect(guest.events.filter((event) => event.type === 'connectionStatus').at(-1).status).toBe('connected');
+    expect(guest.client._reconnectTimer).toBeNull();
+    host.client.changeName('Alice back');
+    await flush();
+    expect(guest.state.players[host.myId].name).toBe('Alice back');
+  });
+
   it('does not replace a healthy channel when the page regains focus', async () => {
     const { guest } = await twoPlayerGame();
     const createChannel = vi.spyOn(guest.client.supabase, 'channel');

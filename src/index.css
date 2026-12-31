@@ -2295,6 +2295,18 @@ body.reduce-motion .bingo-cell.call-hit-flash::before {
   margin: 1rem 0;
 }
 
+.avatar-picker {
+  max-height: 40vh;
+  overflow-y: auto;
+  width: 100%;
+}
+
+.avatar-group-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin: 0.25rem 0;
+}
+
 .avatar-grid {
   display: grid;
   /* auto-fill wraps to fewer columns on narrow phones instead of overflowing right */

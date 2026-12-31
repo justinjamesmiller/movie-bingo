@@ -89,7 +89,7 @@ describe('GameMenu', () => {
   });
 
   it('shows game info and started-game actions', () => {
-    renderMenu();
+    const props = renderMenu();
 
     expect(screen.getByRole('button', { name: 'Genres: Horror, Comedy' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Sub-genres: Slasher')).toBeNull();
@@ -100,8 +100,11 @@ describe('GameMenu', () => {
     expect(screen.queryByRole('button', { name: 'Accepted Tropes (2)' })).toBeNull();
     expect(screen.getByRole('button', { name: '🏁 End Game' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '🔄 Reset Game' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Use Simple Options' })).toHaveAttribute('aria-expanded', 'true');
+    const hideAdvanced = screen.getByRole('button', { name: 'Hide Advanced Options' });
+    expect(hideAdvanced).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('button', { name: '🎬 Set Movie / Show' })).toBeNull();
+    fireEvent.click(hideAdvanced);
+    expect(props.onToggleAdvancedGameplay).toHaveBeenCalledOnce();
   });
 
   it('lets players submit custom tropes in the lobby', () => {

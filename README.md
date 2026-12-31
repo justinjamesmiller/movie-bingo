@@ -10,7 +10,8 @@ and an Edge Function that authenticates and authorizes every state/action relay.
 ## How it works
 
 - Hosting is **account-optional**. Guests can create games without email, with or without an optional recovery
-  password. Alternatively, use **Host Account → Email me a sign-in link** to sign up/sign in. Verified account hosts
+  password. Alternatively, use **Host Account → Email me a sign-in link or code** to sign up/sign in. Click the email
+  link or enter its six-digit **Email sign-in code** in the page; both are one-time alternatives. Verified account hosts
   need no separate game password and can list and resume their unexpired games on another signed-in device.
 - The first player **hosts** a game, picks one or more genres, and gets a 4-character code. They can also select a
   movie/TV show or enter a title manually. Optional setup controls include sub-genres, a free center space, custom
@@ -57,11 +58,14 @@ and an Edge Function that authenticates and authorizes every state/action relay.
   review under **Details included**, to the maintainer through Discord, not other players. It also works before
   joining or reconnecting. Descriptions allow up to 1,500 characters; a reply email is optional. Failed delivery keeps
   the draft in the open modal for manual retry; closing discards it. Uncertain timeouts can cause duplicates on retry.
-- **Host verification:** optional operator-enabled Turnstile protects game creation and the app's magic-link
-  requests without challenging joining players. Verified hosts reuse a server-signed receipt for up to 12 hours.
-  See [Security Operations](docs/security-operations.md#host-only-captcha) for setup, rollout, and the direct-email
-  endpoint limitation.
-- Bingos are detected automatically. Everyone sees the celebration banner, and the player list/final recap show each player's bingo count.
+- **Host verification:** optional operator-enabled Turnstile protects game creation and sign-in emails without
+  challenging joining players. Verified hosts reuse a server-signed receipt for up to 12 hours. A separate
+  `PLAYER_CAPTCHA_ENABLED` setting (off by default) can also challenge new players if abuse appears.
+  See [Security Operations](docs/security-operations.md#host-only-captcha) for setup and rollout.
+- Bingos are detected automatically. Everyone sees the celebration banner, and the player list/final recap show each
+  player's bingo count. A bingo that lands while the app is hidden is celebrated when the player returns.
+- Calls, claims, and votes show as sending right away. If one does not save, it is undone and the player is told.
+- The app reconnects automatically and shows a banner only if a drop lasts a few seconds.
 - Players subscribe to an authenticated private Realtime channel named after the game code. An Edge
   Function binds every message to its Supabase Auth membership and executes ordinary player actions against
   the stored room snapshot with transactional revision checks. Claims, votes, calls, and player tools continue
@@ -79,7 +83,8 @@ and an Edge Function that authenticates and authorizes every state/action relay.
 - **Teams:** 2–5 teams, configured alongside win patterns. **Shared team board** gives teammates identical boards
   and wager picks, and counts each team bingo once; **Own boards, team total** keeps personal boards and wagers and
   adds up each team's bingos. Assignment
-  is random and balanced (players can switch in the lobby) or chosen by the host; the host can move anyone. Each
+  is random and balanced or chosen by the host; only hosts can change a player's team. Hosts can
+  rename any team and players can rename their own (up to 24 characters; blank restores the default). Each
   person still gets one vote. Switching a running game to shared boards, or changing its team count, deals fresh team
   boards with accepted tropes already marked and releases wagers so players can choose again.
 - **Difficulty presets:** host setup offers Simplest (25 unique tropes), Easy (30), Medium (40, default), Hard (50),
@@ -93,8 +98,9 @@ and an Edge Function that authenticates and authorizes every state/action relay.
   clears everyone's readiness. Readiness is separate from having five wagers and never blocks the host from starting.
 - **Game catch-up:** reconnecting after new activity shows **While you were away**. A completed vote you did not vote
   on also triggers a catch-up notice while connected, including votes declined or resolved early by a majority.
-  **View catch-up** shows vote outcomes, newly added/removed board marks, board changes, and recent activity after
-  reconnecting. It stays inline without interrupting active votes, combines unread updates, and can be dismissed.
+  The notice shows the first three updates (board changes, vote outcomes, then recent activity after reconnecting),
+  with **View more** for the rest. It stays inline without interrupting active votes, combines unread updates, and can
+  be dismissed.
   Initial joins do not replay old votes; refresh/rejoin compares the saved snapshot when available. History is
   limited to the retained 100 completed votes and 30 activity entries, with a notice if older entries may be missing.
   The updated `game-relay` Edge Function must be served/deployed alongside the client for readiness actions and
@@ -130,11 +136,9 @@ and an Edge Function that authenticates and authorizes every state/action relay.
   tropes retain genre tags but are excluded from automatic game and replacement draws. Selecting a preset adds it
   through the existing custom pool and respects its 20-entry cap.
 - **Guided tutorial:** a spotlight overlay starts after hosting, joining, or reconnecting, adapting to host/player
-  role and pre-game/live play. It covers browsing trope explanations and other players' boards, optional wagers,
-  shared team boards, readiness, approval votes, catch-up notices, sound notifications, and problem reporting.
-  Calls, win patterns/teams, host difficulty/reset controls,
-  appearance, and other advanced tools are covered in the optional advanced-tools branch.
-  Its actions open real controls, and it yields to
+  role and pre-game/live play. Tips are deliberately one or two short sentences; detail belongs in Help. They cover
+  sound, the board, wagers, inviting, readiness, claims, votes, and catch-up. The optional advanced-tools branch
+  points to host or player tools and Call it next. Its actions open real controls, and it yields to
   votes, modals, menus, and bingo/game-ending celebrations. Pause with the close control or Escape; skip disables
   automatic guidance on that device
   (`bingo-tutorial-enabled` in localStorage). Menu's Start tutorial re-enables it. Sound is only enabled explicitly.
@@ -147,12 +151,21 @@ and an Edge Function that authenticates and authorizes every state/action relay.
   new seats require host approval after play starts. The home-page card appears only while the server confirms that
   the room and seat are still active; it is hidden after expiry or game end. It is unavailable after a player
   deliberately leaves.
-- **Host accounts:** email-link sign-up/sign-in is optional. The **Your games** list belongs only to the signed-in
+- **Host accounts:** email-link/code sign-up/sign-in is optional. For an installed Home Screen app on iPhone or Android,
+  request the email, copy its code, return to the app, and choose **Sign in with code** under Host Account. Email links
+  can open a separate browser and sign in there instead. Code entry is available after reopening the app; enter the
+  same email address again if needed. Invalid or expired codes keep the entered text for retry; request a new email
+  when needed and use the latest one. Verification occurs in the current app/browser context without another CAPTCHA
+  challenge, while requesting each email still uses the existing host-verification gate.
+  The **Your games** list belongs only to the signed-in
   original host and restores their existing seat, board, votes, and watch state without a recovery password or a
   disconnect wait. Finished but unexpired watches remain available for their recap and in-game Resume Game.
   Resigning or losing the host seat does not grant it back. Signing out affects this browser; authentication changes
   in another tab stop the current local game rather than continuing under the wrong identity. Existing guest games
   are not automatically linked to a new account.
+- **Delete Game:** any current host, including a guest, can permanently delete a game from Menu → Advanced Options →
+  Host Settings. The signed-in owner can also delete it from **Your games**. Both ask for confirmation; everyone still
+  connected returns to the home screen. This uses the relay's `delete-game` operation, so redeploy `game-relay`.
 - **Guest host recovery password:** the original guest host can optionally enter a password of 2 to 128 characters during game
   setup, or set/replace it later in Menu → Advanced Options → Host Settings. On a new device, open **Join a Game**,
   select **Are you a Host?**, and enter the game code and recovery password to restore the original host seat, board,
@@ -189,9 +202,8 @@ and an Edge Function that authenticates and authorizes every state/action relay.
 - **Recap:** the host can end the game to show everyone final marked counts, bingo counts, and wager hits. Leader markers
   are shown only for untied, nonzero totals. Highlights include successful callers, recorded multi-line bingo moments,
   and the latest ten debated outcomes with optional scene context and anonymous reason totals. The watch retains up to
-  100 trope-vote outcomes; older snapshots cannot reconstruct highlights that were not recorded. **Share recap**
-  creates an image of the standings and your board (without the movie poster), using the device share sheet where
-  available and downloading it otherwise. Hosts also get **Play another**, which opens the Reset Game options.
+  100 trope-vote outcomes; older snapshots cannot reconstruct highlights that were not recorded.
+  Hosts also get **Play another**, which opens the Reset Game options.
 - **Keep screen awake:** on by default in browsers that support screen wake lock, requesting a lock while the game
   is visible. Turn it off per device in Advanced Options → My Tools. Browsers may deny or release the lock on low
   battery or when backgrounded; the app requests it again on return. It cannot guarantee that the device stays awake.
@@ -275,6 +287,8 @@ Node/component tests, not the separate browser suite or live deployment smoke te
 App integration tests exercise the lazy CAPTCHA flow and report delivery/retries from landing, saved-seat, and
 active-game screens. Browser API regressions cover wake-lock denial and late acquisition after unmount, plus
 service-worker offline page fallback and leaving cross-origin/non-GET requests untouched.
+Host-account regressions cover copied-code verification, invalid/expired-code retry, confirmed-session validation,
+duplicate-request blocking, and preserving the CAPTCHA receipt without requesting another challenge.
 
 For browser regression, install Chromium once and run:
 
@@ -284,7 +298,8 @@ npm run test:browser
 ```
 
 The browser command starts the real app with an isolated local backend, uses ten independent Chromium contexts,
-and exercises desktop/mobile gameplay, menus, voting, badges, reconnect-related behavior, and recovery. It requires
+and exercises desktop/mobile email-code sign-in and retry after reload, gameplay, menus, voting, badges,
+reconnect-related behavior, and recovery. It requires
 no cloud credentials and does not load local environment files or access production Supabase.
 Reports/screenshots go to `test-results/browser`
 (override with `BROWSER_TEST_OUTPUT`). CI and Pages builds run this command and upload its results even on failure.
@@ -314,12 +329,18 @@ a ten-device throttling benchmark or a measurement of production network latency
 
 ### Host sign-in emails
 
-The shared [host sign-in email template](supabase/templates/host-sign-in.html) is configured for both new-account
-confirmation and returning-user magic links in local Supabase. Restart the local Supabase stack after changing its
+The shared [host sign-in email template](supabase/functions/send-auth-email/host-sign-in.html) is configured for both new-account
+confirmation and returning-user magic links/codes in local Supabase. Restart the local Supabase stack after changing its
 configuration or template. For a hosted project, copy the template HTML into both **Authentication → Email Templates →
 Confirm sign up** and **Magic link or OTP**, and set each subject to `Your Movie Bingo sign-in link`. Preserve
-`{{ .ConfirmationURL }}` exactly; Supabase replaces it with the appropriate single-use link. Repository changes do not
-automatically update hosted email templates. Send test links for a new account and an existing account after updating.
+both `{{ .ConfirmationURL }}` and `{{ .Token }}` exactly; Supabase replaces them with the single-use link and six-digit
+code. Both templates must include both placeholders so first-time and returning hosts can use either option.
+Repository changes do not automatically update hosted email templates.
+If you enable the [sign-in email hook](docs/security-operations.md#sign-in-email-hook), the `send-auth-email` function
+sends this template instead, the dashboard templates are no longer used, and redeploying the function publishes edits.
+Send test emails for a new account and an
+existing account after updating, and test the link and code separately with fresh emails. Do not share or log codes,
+links, or tokens. This code-entry feature needs no new database migration or relay operation.
 
 ### Fully local Supabase development
 
@@ -375,9 +396,15 @@ Find the project reference in Supabase **Project Settings → General → Refere
    optional host accounts before deploying the matching relay:
 
 ```sh
-npx supabase db push
+npx supabase db push --remote --skip-vault
 npx supabase functions deploy game-relay
 ```
+
+The current Supabase CLI defaults `db push` to the **local** database. Use `--remote` for the linked hosted project;
+linking alone does not change that default. `--skip-vault` keeps this schema-only operation from updating Vault
+secrets. Check `npx supabase migration list --remote` to compare local and hosted migration history, or preview with
+`npx supabase db push --remote --dry-run --skip-vault` before applying. Confirm the printed target matches the project
+used by the deployed frontend.
 
 3. For a host-verification rollout, deploy the updated relay with `HOST_CAPTCHA_ENABLED=false` before publishing the
    matching frontend: the client checks the new `verify-host` operation even while enforcement is disabled. Configure
@@ -471,7 +498,8 @@ without it, genres/sub-genres are just picked manually via checkboxes.
 
 1. Get a free API key at <https://www.omdbapi.com/apikey.aspx>.
 2. Store it as the **`OMDB_API_KEY` Supabase Edge Function secret**, not a `VITE_` variable or GitHub Pages build secret.
-3. Apply migrations (`npx supabase db push`) and deploy `movie-lookup` (`npx supabase functions deploy movie-lookup`).
+3. Apply hosted migrations (`npx supabase db push --remote --skip-vault`) and deploy `movie-lookup`
+   (`npx supabase functions deploy movie-lookup`).
 
 The browser sends authenticated search requests to the proxy; only the server contacts OMDb with the key.
 Title searches can return up to 50 matches, and each OMDb result page counts against the database-backed request limits.
@@ -504,8 +532,7 @@ titles while the page remains open; unavailable responses are not cached.
 
 ## Development
 
-Use Node.js 22.13 or newer in the 22.x line, or Node.js 24, with npm. This satisfies the Vite, Vitest, and jsdom
-engine requirements; Node.js 22.12 is not sufficient for the current jsdom-based test suite.
+Use Node.js 26 with npm, as CI does (`nvm use` reads `.nvmrc`).
 
 ```sh
 npm install
@@ -637,8 +664,8 @@ The downloadable release follows the tagged package version; the app displays bu
 
 ## Notes & limitations
 
-Before a production release, separately verify the intended Supabase project's migrations and both Edge Function
-deployments, anonymous Auth settings, private Realtime/RLS policies, server-only secrets, JWT expiry, and monitoring.
+Before a production release, separately verify the intended Supabase project's migrations and Edge Function
+deployments (`game-relay`, `movie-lookup`, and `send-auth-email` if its hook is enabled), anonymous Auth settings, private Realtime/RLS policies, server-only secrets, JWT expiry, and monitoring.
 Use an authorized hosted test project for live smoke checks and a real phone group for background/resume and
 Wi-Fi/cellular transitions. Repository checks do not configure or verify those hosted settings automatically.
 
@@ -670,6 +697,7 @@ Wi-Fi/cellular transitions. Repository checks do not configure or verify those h
 - Routine presence recovery uses heartbeats rather than publishing client snapshots,
   avoiding unnecessary contention with votes and claims. A rejected snapshot is replaced by the committed state;
   only its writer receives a retry notice, not uninvolved players. Conflicting snapshots are never blindly replayed.
+  Heartbeats send the revision the player already has, so an unchanged game is not downloaded again.
 - Host permissions can be held by multiple players. Ordinary players do not become hosts when all designated hosts
   disconnect. A host who deliberately leaves while others remain can add a host before departing.
 - Ending a game hides the saved-seat Reconnect card. Account hosts can still reopen unexpired finished watches from

@@ -1,5 +1,48 @@
+import { useState } from 'react';
 import SuperlativeBadge from './SuperlativeBadge.jsx';
-import { TEAM_INFO } from '../utils/teams.js';
+import { MAX_TEAM_NAME_LENGTH, TEAM_INFO, getTeamName } from '../utils/teams.js';
+
+function RenameTeam({ entry, disabled, onRename }) {
+  const [draft, setDraft] = useState(null);
+  if (draft === null) {
+    return (
+      <button
+        type="button"
+        className="player-profile-button"
+        aria-label={`Rename ${entry.name}`}
+        title="Rename team"
+        disabled={disabled}
+        onClick={() => setDraft(entry.name)}
+      >
+        ✏️
+      </button>
+    );
+  }
+  return (
+    <form
+      className="team-rename"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onRename?.(entry.team, draft);
+        setDraft(null);
+      }}
+    >
+      <input
+        aria-label={`New name for ${entry.name}`}
+        value={draft}
+        maxLength={MAX_TEAM_NAME_LENGTH}
+        onChange={(event) => setDraft(event.target.value)}
+        autoFocus
+      />
+      <button type="submit" className="btn primary" disabled={disabled}>
+        Save
+      </button>
+      <button type="button" className="btn" onClick={() => setDraft(null)}>
+        Cancel
+      </button>
+    </form>
+  );
+}
 
 export default function PlayersPanel({
   players,
@@ -24,10 +67,20 @@ export default function PlayersPanel({
   teams,
   teamStandings = [],
   onSetTeam,
+  teamNames,
+  onRenameTeam,
 }) {
   const orderedPlayers = teams ? [...players].sort((left, right) => (left.team ?? 0) - (right.team ?? 0)) : players;
-  const canSetTeam = (playerId) =>
-    !!teams && (isHost || (playerId === myId && !started && teams.assignment === 'random'));
+  const sharedBoards = teams?.mode === 'shared';
+  const boardStats = (player, bingos) =>
+    [
+      `${player.marked.length} marked`,
+      `${bingos} bingo${bingos === 1 ? '' : 's'}`,
+      player.wagered.length > 0 &&
+        `${player.wagered.filter((i) => player.marked.includes(i)).length}/${player.wagered.length} wagered marked`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   return (
     <aside className="players-panel" data-tutorial="players">
       <h3>Players</h3>
@@ -38,8 +91,19 @@ export default function PlayersPanel({
               <strong>
                 {entry.emoji} {entry.name}
               </strong>{' '}
-              · {entry.bingos} bingo{entry.bingos === 1 ? '' : 's'} · {entry.members.length} player
+              ·{' '}
+              {sharedBoards
+                ? // The viewer's own copy includes wager picks that are still saving.
+                  boardStats(entry.members.find((player) => player.id === myId) || entry.members[0], entry.bingos)
+                : `${entry.bingos} bingo${entry.bingos === 1 ? '' : 's'}`}{' '}
+              · {entry.members.length} player
               {entry.members.length === 1 ? '' : 's'}
+              {(isHost || entry.members.some((player) => player.id === myId)) && (
+                <>
+                  {' '}
+                  <RenameTeam entry={entry} disabled={!connected} onRename={onRenameTeam} />
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -69,7 +133,6 @@ export default function PlayersPanel({
       )}
       <ul className="players-list">
         {orderedPlayers.map((p) => {
-          const wageredMarked = p.wagered.filter((i) => p.marked.includes(i)).length;
           const calls = callStats[p.id] || {};
           const latest = latestAwards[p.id] || {};
           const distinctions = [latest.superlative, latest.badge].filter(Boolean);
@@ -108,7 +171,7 @@ export default function PlayersPanel({
               <div className="hint player-stats">
                 {teams && TEAM_INFO[p.team] && (
                   <>
-                    {canSetTeam(p.id) ? (
+                    {isHost ? (
                       <select
                         className="team-select"
                         aria-label={`Team for ${p.name}`}
@@ -118,21 +181,24 @@ export default function PlayersPanel({
                       >
                         {TEAM_INFO.slice(0, teams.count).map((team, index) => (
                           <option key={team.name} value={index}>
-                            {team.emoji} {team.name}
+                            {team.emoji} {getTeamName(teamNames, index)}
                           </option>
                         ))}
                       </select>
                     ) : (
-                      `${TEAM_INFO[p.team].emoji} ${TEAM_INFO[p.team].name}`
+                      `${TEAM_INFO[p.team].emoji} ${getTeamName(teamNames, p.team)}`
                     )}
-                    {' · '}
                   </>
                 )}
-                {p.marked.length} marked · {bingoCounts[p.id] || 0} bingo{(bingoCounts[p.id] || 0) === 1 ? '' : 's'}
-                {p.wagered.length > 0 && ` · ${wageredMarked}/${p.wagered.length} wagered marked`}
+                {!sharedBoards && (
+                  <>
+                    {teams && TEAM_INFO[p.team] && ' · '}
+                    {boardStats(p, bingoCounts[p.id] || 0)}
+                  </>
+                )}
                 {calls.made > 0 && (
                   <>
-                    {' · '}
+                    {(!sharedBoards || TEAM_INFO[p.team]) && ' · '}
                     <button
                       className="player-profile-button"
                       onClick={() => onCallScoreClick?.(p)}

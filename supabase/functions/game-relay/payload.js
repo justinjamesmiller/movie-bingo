@@ -3,7 +3,7 @@ import { AVATAR_OPTIONS } from '../../../src/data/avatars.js';
 import { GENRES, SUBGENRES_BY_GENRE, TOTAL_TROPES_OPTIONS } from '../../../src/data/tropes.js';
 import { SESSION_LIFETIME_OPTIONS } from '../../../src/data/session.js';
 import { WIN_PATTERN_OPTIONS } from '../../../src/utils/bingoLines.js';
-import { MAX_TEAMS, MIN_TEAMS } from '../../../src/utils/teams.js';
+import { MAX_TEAMS, MAX_TEAM_NAME_LENGTH, MIN_TEAMS } from '../../../src/utils/teams.js';
 import { MAX_RECOMMENDATION_PART_LENGTH } from '../../../src/utils/tropeRecommendations.js';
 
 export const MAX_RELAY_REQUEST_BYTES = 1_100_000;
@@ -179,6 +179,7 @@ const actions = schema.discriminatedUnion('t', [
   action('reset', { ...setup, winPatterns: winPatterns.optional(), teams: teams.optional() }),
   action('updateRules', { winPatterns, teams }),
   action('setTeam', { targetId: playerId, team: teamIndex }),
+  action('renameTeam', { team: teamIndex, name: schema.string().max(MAX_TEAM_NAME_LENGTH) }),
   action('changeName', { name }),
   action('changeAvatar', { avatar }),
   action('proposeProfileChange', { targetId: playerId, name, avatar }),
@@ -253,6 +254,9 @@ const state = schema
     accountHosted: schema.boolean().optional(),
     winPatterns: winPatterns.optional(),
     teams: teams.optional(),
+    teamNames: schema
+      .record(schema.string().regex(/^[0-4]$/), schema.string().min(1).max(MAX_TEAM_NAME_LENGTH))
+      .optional(),
     sessionExpiresAt: schema.number().int().min(0).max(8_640_000_000_000_000).optional(),
     movie: movie.nullable().optional(),
     pendingClaim: schema
@@ -448,6 +452,7 @@ const schemas = schema.discriminatedUnion('operation', [
       receipt: schema.string().max(2048).optional(),
       captchaToken: schema.string().min(1).max(2048).optional(),
       email: schema.email().max(254).optional(),
+      purpose: schema.literal('join').optional(),
     })
     .strict(),
   schema.object({ operation: schema.literal('list-host-games'), cursor: code.optional() }).strict(),
@@ -488,8 +493,8 @@ const schemas = schema.discriminatedUnion('operation', [
     newSeat: schema.boolean().optional(),
     name: name.optional(),
     hostRecoveryPassword: password.optional(),
+    hostCaptchaReceipt: schema.string().max(2048).optional(),
   }),
-  operation('recover-host', { password, name: name.optional() }),
   operation('set-host-recovery-password', { playerId, password }),
   operation('join-status', { playerId }),
   operation('cancel-join', { playerId }),
@@ -500,8 +505,9 @@ const schemas = schema.discriminatedUnion('operation', [
     requestId: schema.uuid().optional(),
     message: messages,
   }),
-  operation('heartbeat', { playerId }),
+  operation('heartbeat', { playerId, revision: schema.number().int().min(0).optional() }),
   operation('leave', { playerId }),
+  operation('delete-game', { playerId: playerId.optional() }),
 ]);
 
 export function validateRelayPayload(body) {

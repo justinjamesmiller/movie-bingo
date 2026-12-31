@@ -154,6 +154,12 @@ export function createClient() {
         authChanged('SIGNED_OUT');
         return { error: null };
       },
+      async verifyOtp({ email, token, type }) {
+        if (type !== 'email' || token !== '123456') {
+          return { data: { session: null }, error: { message: 'Invalid or expired sign-in code.' } };
+        }
+        return this.signInWithOtp({ email });
+      },
       currentUserId() {
         return identity.user?.id;
       },
@@ -428,6 +434,18 @@ export function createClient() {
             data: { ok: true, state: structuredClone(room?.state), revision: room?.revision, code },
             error: null,
           };
+        }
+        if (operation === 'delete-game') {
+          const room = rooms.get(code);
+          const member = playerId && findMember(code, userId, playerId);
+          if (!room) return { data: { error: 'No game was found with that code.' }, error: null };
+          const owner = identity.user.is_anonymous === false && room.hostAccountUserId === userId;
+          if (!owner && !(member?.isHost && member.status === 'active'))
+            return { data: { error: 'Only a host can delete this game.' }, error: null };
+          rooms.delete(code);
+          for (const [key, entry] of members) if (entry.roomCode === code) members.delete(key);
+          deliver(`bingo-${code}`, { t: 'gameDeleted', sender: 'pserver' }, null);
+          return { data: { ok: true }, error: null };
         }
         if (operation === 'leave') {
           const member = findMember(code, userId, playerId);

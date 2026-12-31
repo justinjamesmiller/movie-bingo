@@ -1,6 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useHostAccount } from './useHostAccount.js';
+import { useHostVerification } from './useHostVerification.js';
+import { RelayApi } from '../net/relayApi.js';
+import { getHostCaptchaReceipt, saveHostCaptchaReceipt } from '../utils/hostCaptchaReceipt.js';
 
 const getClient = vi.hoisted(() => vi.fn());
 vi.mock('../net/supabaseClient.js', () => ({ getSupabaseClient: getClient }));
@@ -10,6 +13,7 @@ let authChanged;
 let unsubscribe;
 
 beforeEach(() => {
+  saveHostCaptchaReceipt(null);
   unsubscribe = vi.fn();
   client = {
     auth: {
@@ -19,6 +23,7 @@ beforeEach(() => {
         return { data: { subscription: { unsubscribe } } };
       }),
       signInWithOtp: vi.fn().mockResolvedValue({ error: null }),
+      verifyOtp: vi.fn().mockResolvedValue({ data: { session: { user } }, error: null }),
       signOut: vi.fn().mockResolvedValue({ error: null }),
     },
     functions: { invoke: vi.fn().mockResolvedValue({ data: { games: [], nextCursor: null }, error: null }) },
@@ -27,6 +32,101 @@ beforeEach(() => {
 });
 
 describe('host account authentication', () => {
+  it('waits for CAPTCHA before sending email and reuses verification after sign-in for game creation', async () => {
+    client.auth.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'guest', is_anonymous: true } } },
+      error: null,
+    });
+    client.functions.invoke
+      .mockResolvedValueOnce({ data: { required: true }, error: null })
+      .mockResolvedValueOnce({ data: { required: false, receipt: 'email-receipt' }, error: null })
+      .mockResolvedValueOnce({ data: { required: false, receipt: 'account-receipt' }, error: null })
+      .mockResolvedValueOnce({ data: { code: 'ABCD' }, error: null });
+    const { result } = renderHook(() => {
+      const verification = useHostVerification();
+      return { verification, account: useHostAccount(verification.verifyHost) };
+    });
+    await waitFor(() => expect(result.current.account.loading).toBe(false));
+    let emailRequest;
+    act(() => {
+      emailRequest = result.current.account.requestLink(user.email);
+    });
+    await waitFor(() => expect(result.current.verification.challenge).toBeTruthy());
+    expect(client.auth.signInWithOtp).not.toHaveBeenCalled();
+    expect(client.functions.invoke).toHaveBeenLastCalledWith('game-relay', {
+      body: { operation: 'verify-host', email: user.email },
+      timeout: 15000,
+    });
+    await act(async () => {
+      await result.current.verification.submit('captcha-token');
+      await emailRequest;
+    });
+    expect(client.auth.signInWithOtp).toHaveBeenCalledOnce();
+    expect(getHostCaptchaReceipt()).toBe('email-receipt');
+    expect(result.current.verification.challenge).toBeNull();
+    client.auth.getSession.mockResolvedValue({ data: { session: { user } }, error: null });
+    act(() => authChanged('SIGNED_IN', { user }));
+    await act(async () => result.current.verification.verifyHost());
+    expect(result.current.verification.challenge).toBeNull();
+    expect(client.functions.invoke).toHaveBeenLastCalledWith('game-relay', {
+      body: { operation: 'verify-host', receipt: 'email-receipt' },
+      timeout: 15000,
+    });
+    await new RelayApi(() => client).request('create', { name: 'Host' });
+    expect(client.functions.invoke).toHaveBeenLastCalledWith('game-relay', {
+      body: { operation: 'create', hostCaptchaReceipt: 'account-receipt', name: 'Host' },
+    });
+    expect(client.functions.invoke).toHaveBeenCalledTimes(4);
+  });
+
+  it('verifies an email code in the current app session without repeating CAPTCHA or losing its receipt', async () => {
+    client.auth.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'guest', is_anonymous: true } } },
+      error: null,
+    });
+    client.auth.verifyOtp.mockImplementation(async () => {
+      authChanged('SIGNED_IN', { user });
+      return { data: { session: { user } }, error: null };
+    });
+    const verifyHost = vi.fn();
+    const { result } = renderHook(() => useHostAccount(verifyHost));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    saveHostCaptchaReceipt('existing-receipt');
+    await act(async () => result.current.verifyCode(' host@example.com ', ' 123456 '));
+    expect(client.auth.verifyOtp).toHaveBeenCalledWith({ email: 'host@example.com', token: '123456', type: 'email' });
+    expect(result.current.user).toEqual(user);
+    expect(verifyHost).not.toHaveBeenCalled();
+    expect(client.auth.signInWithOtp).not.toHaveBeenCalled();
+    expect(getHostCaptchaReceipt()).toBe('existing-receipt');
+  });
+
+  it('rejects invalid code input and surfaces expired codes without signing in', async () => {
+    client.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    const { result } = renderHook(useHostAccount);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await expect(result.current.verifyCode('', '123456')).rejects.toThrow('Enter your email address');
+    for (const code of ['', '12345', 'abcdef', '1234567']) {
+      await expect(result.current.verifyCode(user.email, code)).rejects.toThrow('six-digit code');
+    }
+    expect(client.auth.verifyOtp).not.toHaveBeenCalled();
+    client.auth.verifyOtp.mockResolvedValue({ data: { session: null }, error: new Error('Code has expired') });
+    await expect(result.current.verifyCode(user.email, '123456')).rejects.toThrow('Code has expired');
+    expect(result.current.user).toBeNull();
+  });
+
+  it('requires a confirmed account session after verifying a code', async () => {
+    const { result } = renderHook(useHostAccount);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    for (const session of [
+      null,
+      { user: { ...user, email_confirmed_at: null } },
+      { user: { id: 'guest', is_anonymous: true } },
+    ]) {
+      client.auth.verifyOtp.mockResolvedValue({ data: { session }, error: null });
+      await expect(result.current.verifyCode(user.email, '123456')).rejects.toThrow('Could not confirm your sign-in');
+    }
+  });
+
   it('requires host verification before sending a magic link and sends nothing when verification fails', async () => {
     const verifyHost = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() => useHostAccount(verifyHost));

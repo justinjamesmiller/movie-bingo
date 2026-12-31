@@ -3,8 +3,8 @@
 ## Deployment Order
 
 Apply all pending migrations before deploying the matching relay, including
-`202610080003_reliable_game_actions.sql`, `202610090001_noop_action_receipts.sql`, and
-`202612230001_host_accounts.sql` in order after their earlier prerequisites. Never deploy a relay that depends
+`202610080003_reliable_game_actions.sql`, `202610090001_noop_action_receipts.sql`,
+`202612230001_host_accounts.sql`, and `202612310001_email_approvals.sql` in order after their earlier prerequisites. Never deploy a relay that depends
 on missing RPCs: budget checks intentionally fail closed. For the current host-verification rollout, deploy the
 updated relay with `HOST_CAPTCHA_ENABLED=false`, then the configured frontend, then enable/redeploy the relay.
 The client calls `verify-host` even when enforcement is disabled, so it needs the updated relay before publication.
@@ -14,9 +14,16 @@ Publishing, migrations, cloud Auth/CAPTCHA settings, alert destinations, and liv
 actions; none are enabled automatically by the local test suite. See the README's Testing section for the isolated
 browser and real-entrypoint test commands.
 
+The current Supabase CLI defaults `db push` to the local database, even when a hosted project is linked.
+For hosted schema updates, check `npx supabase migration list --remote`, preview with
+`npx supabase db push --remote --dry-run --skip-vault`, then apply with
+`npx supabase db push --remote --skip-vault`. Confirm the printed project matches the deployed frontend.
+The `--skip-vault` flag leaves Vault secrets unchanged; this is a migration operation, not a secret update.
+
 ### Release Verification Checklist
 
-- Confirm the intended hosted project, all pending migrations, and matching `game-relay` and `movie-lookup` deployments.
+- Confirm the intended hosted project, all pending migrations, and matching `game-relay` and `movie-lookup` deployments
+  (plus `send-auth-email` if its hook is enabled).
 - Verify anonymous sign-in, signup limits, private Realtime access, and active-membership RLS policies.
 - If enabling host CAPTCHA, verify matching Turnstile site/secret keys, allowed hostnames, the signing secret, and
   guest/account hosting plus email-link receipt reuse. Keep Supabase Auth-wide CAPTCHA disabled for the host-only design.
@@ -31,6 +38,18 @@ script creates rooms without a Turnstile proof or receipt, so use a separate hos
 disabled for those checks. Never disable production protection to run the script; test enabled CAPTCHA manually in
 the app. CI and Pages run isolated browser regressions; release verification runs coverage and a build. None of
 these workflows migrate or deploy the Edge Functions.
+
+## Content Security Policy
+
+Production builds add a policy meta tag from `scripts/content-security-policy.js` that limits which scripts run and
+where the page can connect. Add any new outside service there, or the published site will block it while `npm run dev`
+still works. Check new ones with `npm run build && npm run preview` and watch the browser console.
+
+## Dependency updates
+
+Dependabot opens weekly pull requests for GitHub Actions and npm packages. It does not edit the `npm:` versions under
+`supabase/functions`; if the version test fails for `supabase-js` or `zod`, update those to match `package.json`, then
+redeploy the functions after merging.
 
 ## Monitor
 
@@ -159,7 +178,7 @@ configuration, rate limits, delivery failure, and desktop/mobile UI submission w
 
 ### Host-only CAPTCHA
 
-Cloudflare Turnstile verification applies to game creation and, within this app, magic-link requests.
+Cloudflare Turnstile verification applies to game creation and, within this app, sign-in email requests (link or code).
 Joining, reconnecting, recovering an existing game, and ordinary gameplay never require this host challenge.
 The relay enforces creation independently of the UI. It verifies the Turnstile response, `host` action and allowed
 hostname, then issues a signed receipt bound to the authenticated session with a fixed 12-hour expiry.
@@ -168,17 +187,48 @@ Signing-secret rotation invalidates outstanding receipts. Sign-out clears the br
 Receipt reuse requires the same browser/profile and app origin. Opening a magic link in an email app's separate
 browser or on another device may require another challenge before hosting.
 
-Before requesting a magic link, the app binds the receipt to the recipient without storing the email in the receipt.
+Before requesting a sign-in email, the app binds the receipt to the recipient without storing the email in the receipt.
+Email sending waits for successful verification; failing or cancelling that check sends no email.
 After sign-in, only that confirmed account can adopt the anonymous session's receipt, keeping its original expiry.
-The app checks server status before sending each link or creating each game; cached browser data is never trusted
+The app checks server status before sending each email or creating each game; cached browser data is never trusted
 without signature, session/recipient and expiry validation.
+Game creation still checks the receipt on the server, but a valid receipt avoids another CAPTCHA challenge.
 
-**Chosen limitation:** Supabase Auth CAPTCHA remains disabled to keep anonymous player joining CAPTCHA-free.
-The app gates its own magic-link requests, but direct calls to Supabase's public email endpoint can bypass that
-app-level check and are protected only by Supabase's Auth rate limits. Fully enforcing CAPTCHA on email delivery
-requires Auth-wide protection (also affecting anonymous sign-in), or a separate server-controlled email flow.
+**Direct email requests:** Supabase Auth CAPTCHA stays disabled so anonymous player joining stays CAPTCHA-free.
+Without the [sign-in email hook](#sign-in-email-hook), direct calls to Supabase's public email endpoint can bypass
+the app's check and are limited only by Auth rate limits. With the hook, Supabase asks our function to send every
+auth email, and it sends only to an address that just passed verification.
 
-Setup and safe rollout:
+### Sign-in email hook
+
+The `send-auth-email` function replaces Supabase's built-in email sending. When `HOST_CAPTCHA_ENABLED=true`, the relay
+records a single-use, five-minute approval (a keyed hash, not the address) each time the app verifies a recipient, and
+the function refuses to send without one. It only sends sign-in and sign-up emails: password recovery, invites, and
+email changes requested from the dashboard or API are refused.
+
+1. Apply the migration and deploy both functions: `npx supabase db push --remote --skip-vault`, then
+   `npx supabase functions deploy game-relay send-auth-email`.
+2. Add Edge Function secrets `SMTP_HOST`, `SMTP_PORT` (`2465`; Supabase blocks outbound ports 25 and 587),
+   `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` (for example `Movie Bingo <sign-in@example.com>`). These are separate
+   from the dashboard SMTP settings, which the hook does not use.
+3. In **Authentication → Auth Hooks**, add a **Send Email** hook of type HTTPS pointing to
+   `https://<project-ref>.supabase.co/functions/v1/send-auth-email`. Generate its secret, save the same value as the
+   `SEND_EMAIL_HOOK_SECRET` function secret, then enable the hook.
+4. Request a sign-in email from the app and check the link and the code. To roll back, disable the hook; Supabase
+   returns to the dashboard SMTP settings and templates.
+
+Function logs name only the failure type (for example `EAUTH` for rejected SMTP credentials), never the recipient
+or code. Supabase allows the hook five seconds, so use an SMTP provider that responds quickly. Its Auth email rate
+limits still apply.
+
+### Player verification
+
+`PLAYER_CAPTCHA_ENABLED` is off unless set to `true`. When on, the relay asks anyone taking a new seat to complete the
+same Turnstile check, reused for 12 hours. Returning members, verified host accounts, and host recovery are not
+challenged. It needs the same Turnstile settings as host verification, but works with or without it. Set it with
+`npx supabase secrets set PLAYER_CAPTCHA_ENABLED=true`, after the matching frontend is published.
+
+### Host CAPTCHA setup and rollout
 
 1. Create a managed production Turnstile widget allowing `justinjamesmiller.github.io`.
    For manual local testing, create a separate managed development widget allowing `localhost` and `127.0.0.1`.
@@ -194,12 +244,14 @@ Setup and safe rollout:
    Local settings belong in ignored `supabase/functions/.env`; hosted settings belong in Edge Function Secrets.
 4. Deploy the relay with `HOST_CAPTCHA_ENABLED=false`, then deploy the configured frontend. Enable
    `HOST_CAPTCHA_ENABLED=true` and restart/redeploy the relay only after both are ready.
-   No database migration is needed. Disabled enforcement preserves existing hosting for rollout; enabled
+   Apply the `bingo_email_approvals` migration before deploying this relay. Disabled enforcement preserves existing hosting for rollout; enabled
    enforcement with missing configuration fails explicitly rather than bypassing CAPTCHA.
-5. Verify guest/account hosting, email-link sign-in without a second challenge in the same browser/profile,
+5. Verify guest/account hosting, email-link and code sign-in without a second challenge in the same browser/profile,
    refresh, sign-out, expiry, widget/network failures, and ordinary joining on the intended hosted project.
    Retry explicitly reloads a failed/expired widget; Cancel creates no game and sends no email link. An expired
    receipt or new session needs a fresh challenge, not a client-side expiry override.
+   The hosting loader yields while the interactive CAPTCHA is open, keeping its Retry/Cancel controls accessible.
+   Setup buttons remain disabled; the creation loader returns only after verification succeeds.
 
 For a local function process, explicitly load settings with
 `npx supabase functions serve --env-file supabase/functions/.env`. Set `VITE_TURNSTILE_SITE_KEY` to the development
@@ -215,9 +267,19 @@ Guest hosting remains available with or without a recovery password when email d
 Email provider and confirmed sign-up for optional host accounts; configure reliable SMTP and exact production/local
 redirect URLs before launch. Apply the host-account migration before deploying the relay and frontend.
 
+The sign-in email includes both a magic link and a six-digit code. Update both hosted **Confirm sign up** and
+**Magic link or OTP** templates from `supabase/functions/send-auth-email/host-sign-in.html`, preserving `{{ .ConfirmationURL }}` and
+`{{ .Token }}`. Local template edits do not change the hosted templates. Test first-time and returning hosts separately,
+using fresh emails for link and code checks: either option consumes the same one-time verification.
+Installed Home Screen apps can use code entry to avoid signing into a separate email browser. The client calls
+Supabase Auth `verifyOtp` with the same email and `type: 'email'`, creating the session in the current app context.
+Code entry does not request another CAPTCHA or send another email; the original email request remains gated.
+Supabase's expiry, single-use verification, and Auth rate limits remain authoritative. Never log codes or tokens.
+No new database migration or relay operation is needed for code entry.
+
 Account ownership is stored separately from client snapshots. Only the verified original account can list and resume
 its unexpired host games; password recovery cannot bypass account ownership. Existing guest games retain their old
-recovery path and are not automatically linked to an account. Verify guest creation, email-link sign-in, cross-device
+recovery path and are not automatically linked to an account. Verify guest creation, email-link/code sign-in, cross-device
 account recovery, wrong-account rejection, and sign-out before a release. Email delivery is not exercised by the fake
 backend browser harness and needs a separately authorized real-service smoke test.
 

@@ -11,6 +11,7 @@ const BingoCell = memo(function BingoCell({
   wagered,
   marked,
   called,
+  sending,
   callers,
   successfulCallers,
   listView,
@@ -28,6 +29,7 @@ const BingoCell = memo(function BingoCell({
   if (wagered) classes.push('wagered');
   if (marked) classes.push('marked');
   if (called) classes.push('called');
+  if (sending) classes.push('sending');
   if (isFreeSpace) classes.push('free-space');
   if (pending) classes.push('pending');
   if (flash) classes.push('flash');
@@ -39,7 +41,7 @@ const BingoCell = memo(function BingoCell({
       className={classes.join(' ')}
       role={readOnly ? 'group' : 'button'}
       tabIndex={readOnly ? undefined : isFreeSpace ? -1 : 0}
-      aria-label={`Board space: ${text}${marked ? ', accepted' : ''}${wagered ? ', wagered' : ''}${called ? ', called' : ''}${callHit ? ', successful call' : ''}`}
+      aria-label={`Board space: ${text}${marked ? ', accepted' : ''}${wagered ? ', wagered' : ''}${called ? ', called' : ''}${callHit ? ', successful call' : ''}${sending ? ', sending' : ''}`}
       onKeyDown={(event) => {
         if (!readOnly && !isFreeSpace && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
@@ -49,6 +51,11 @@ const BingoCell = memo(function BingoCell({
       onClick={readOnly ? undefined : () => onCellClick(index)}
     >
       {text}
+      {sending && (
+        <span className="cell-sending" aria-hidden="true">
+          ⏳
+        </span>
+      )}{' '}
       {(listView || showStateLabels) && (
         <span className="cell-state-labels">
           {[
@@ -102,6 +109,7 @@ export default function BingoBoard({
   wagered,
   marked,
   calledIndexes = [],
+  sendingIndexes = [],
   callersByText = {},
   successfulCallersByText = {},
   listView = false,
@@ -148,6 +156,7 @@ export default function BingoBoard({
           wagered={wagered.includes(index)}
           marked={marked.includes(index)}
           called={calledIndexes.includes(index)}
+          sending={sendingIndexes.includes(index)}
           callers={callersByText[text] || EMPTY_CALLERS}
           successfulCallers={successfulCallersByText[text] || EMPTY_CALLERS}
           listView={listView}

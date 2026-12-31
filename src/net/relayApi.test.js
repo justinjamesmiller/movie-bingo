@@ -3,19 +3,18 @@ import { RelayApi } from './relayApi.js';
 import { saveHostCaptchaReceipt } from '../utils/hostCaptchaReceipt.js';
 
 describe('RelayApi', () => {
-  it('attaches host verification only to creation, never ordinary joins or gameplay', async () => {
+  it('attaches the verification receipt only to creation and joining, never gameplay', async () => {
     const invoke = vi.fn().mockResolvedValue({ data: { ok: true }, error: null });
     const api = new RelayApi(() => ({ functions: { invoke } }));
     saveHostCaptchaReceipt('signed-receipt');
     try {
       await api.request('create', { code: 'ABCD' });
       await api.request('join', { code: 'ABCD' });
-      expect(invoke.mock.calls[0][1].body).toEqual({
-        operation: 'create',
-        code: 'ABCD',
-        hostCaptchaReceipt: 'signed-receipt',
-      });
-      expect(invoke.mock.calls[1][1].body).toEqual({ operation: 'join', code: 'ABCD' });
+      await api.request('publish', { code: 'ABCD' });
+      for (const call of [0, 1]) {
+        expect(invoke.mock.calls[call][1].body.hostCaptchaReceipt).toBe('signed-receipt');
+      }
+      expect(invoke.mock.calls[2][1].body).toEqual({ operation: 'publish', code: 'ABCD' });
     } finally {
       saveHostCaptchaReceipt(null);
     }

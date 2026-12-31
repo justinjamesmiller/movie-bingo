@@ -1,6 +1,6 @@
 import { assessClaimVotes } from '../utils/claimVoting.js';
 import { formatPlayerName } from '../utils/playerName.js';
-import { TEAM_INFO } from '../utils/teams.js';
+import { TEAM_INFO, getTeamName } from '../utils/teams.js';
 
 function approvedPlayersFromVotes(players, votes) {
   return Object.entries(votes)
@@ -47,7 +47,7 @@ export class ClaimResolutionLifecycle {
           playerId: player.id,
           playerName: player.name,
           playerAvatar: player.avatar,
-          ...(team && { teamName: team.name }),
+          ...(team && { teamName: getTeamName(state.teamNames, player.team) }),
           count,
           claimId,
           newLines: newlyCompleted.length,

@@ -14,6 +14,7 @@ const operations = new Set([
   'recommend-tropes',
   'report-problem',
   'set-host-recovery-password',
+  'delete-game',
 ]);
 
 const discordAlertEvents = new Set(['relay_budget_unavailable', 'relay_operation_failed', 'relay_delivery_pending']);

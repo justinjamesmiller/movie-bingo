@@ -10,6 +10,15 @@ export const TEAM_INFO = [
 
 export const MIN_TEAMS = 2;
 export const MAX_TEAMS = TEAM_INFO.length;
+export const MAX_TEAM_NAME_LENGTH = 24;
+
+export function sanitizeTeamName(name) {
+  return typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, MAX_TEAM_NAME_LENGTH).trim() : '';
+}
+
+export function getTeamName(teamNames, team) {
+  return teamNames?.[team] || TEAM_INFO[team].name;
+}
 
 export function sanitizeTeams(teams) {
   if (!teams || typeof teams !== 'object') return null;
@@ -115,7 +124,7 @@ export function joinTeam(state, playerId, team, context) {
   }
 }
 
-export function getTeamStandings(players, teams, bingoCounts) {
+export function getTeamStandings(players, teams, bingoCounts, teamNames) {
   if (!teams) return [];
   return Array.from({ length: teams.count }, (_, team) => {
     const members = players.filter((player) => player.team === team);
@@ -123,6 +132,7 @@ export function getTeamStandings(players, teams, bingoCounts) {
     return {
       team,
       ...TEAM_INFO[team],
+      name: getTeamName(teamNames, team),
       members,
       bingos: teams.mode === 'shared' ? Math.max(0, ...scores) : scores.reduce((total, score) => total + score, 0),
     };

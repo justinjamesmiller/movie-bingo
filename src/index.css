@@ -406,6 +406,20 @@ label {
   color: var(--muted);
 }
 
+.field-group {
+  border: 0;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.field-group > legend {
+  margin-bottom: 0.25rem;
+  padding: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 input[type='text'],
 input[type='password'],
 .trope-recommendation-form input[type='email'],
@@ -456,6 +470,24 @@ select {
   margin: 0 0 0.75rem;
   padding: 0;
   font-size: 0.9rem;
+}
+
+.team-rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.25rem 0;
+}
+
+.team-rename input {
+  flex: 1 1 8rem;
+  width: auto;
+  margin: 0;
+}
+
+.team-rename .btn {
+  width: auto;
+  margin: 0;
 }
 
 .team-select {
@@ -769,7 +801,7 @@ select {
   margin-bottom: 12px;
 }
 
-.catch-up-panel details {
+.catch-up-items {
   max-height: 40vh;
   overflow-y: auto;
   margin-bottom: 12px;
@@ -947,6 +979,31 @@ select {
 .bingo-cell.pending {
   opacity: 0.6;
   cursor: wait;
+}
+
+.bingo-cell.sending {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.cell-sending {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.vote-sending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.vote-sending .loading-spinner {
+  width: 1rem;
+  height: 1rem;
 }
 
 .bingo-cell.bingo-line {

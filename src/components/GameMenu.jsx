@@ -26,6 +26,7 @@ export default function GameMenu({
   onResetGame,
   onEditRules,
   onEndGame,
+  onDeleteGame,
   onResumeGame,
   onConfigureSession,
   onSetHostRecoveryPassword,
@@ -112,7 +113,7 @@ export default function GameMenu({
                 </button>
               )}
               <button className="btn menu-expander" aria-expanded={advancedGameplay} onClick={toggleAdvancedOptions}>
-                {advancedGameplay ? 'Use Simple Options' : 'Advanced Options'}
+                {advancedGameplay ? 'Hide Advanced Options' : 'Advanced Options'}
               </button>
               {advancedGameplay && (
                 <button
@@ -228,6 +229,9 @@ export default function GameMenu({
                   )}
                   <button className="btn disagree" onClick={() => pick(onResetGame)}>
                     🔄 Reset Game
+                  </button>
+                  <button className="btn disagree" onClick={() => pick(onDeleteGame)}>
+                    🗑️ Delete Game
                   </button>
                 </div>
               )}

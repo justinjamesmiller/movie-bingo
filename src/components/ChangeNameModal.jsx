@@ -27,19 +27,22 @@ export default function ChangeNameModal({
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <label>Avatar</label>
-        <div className="avatar-grid">
-          {AVATAR_OPTIONS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className={`avatar-option${avatar === option ? ' selected' : ''}`}
-              onClick={() => setAvatar(option)}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
+        <fieldset className="field-group">
+          <legend>Avatar</legend>
+          <div className="avatar-grid">
+            {AVATAR_OPTIONS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`avatar-option${avatar === option ? ' selected' : ''}`}
+                aria-pressed={avatar === option}
+                onClick={() => setAvatar(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </fieldset>
         <div className="claim-vote-buttons cancel-claim-btn">
           <button className="btn agree" disabled={!trimmed} onClick={() => onConfirm(trimmed, avatar)}>
             {confirmLabel}

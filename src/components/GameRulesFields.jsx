@@ -79,7 +79,7 @@ export default function GameRulesFields({ idPrefix, winPatterns, teams, onChange
             </select>
             <p className="hint">
               {teams.assignment === 'random'
-                ? 'Players can switch teams in the lobby. The host can move anyone.'
+                ? 'Teams are shuffled evenly. Only hosts can move players.'
                 : 'The host picks each player’s team.'}
             </p>
           </>

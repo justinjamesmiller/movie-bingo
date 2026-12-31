@@ -1,5 +1,5 @@
 import { sanitizeWinPatterns } from '../utils/bingoLines.js';
-import { TEAM_INFO, applyTeams, describeRules, joinTeam, sanitizeTeams } from '../utils/teams.js';
+import { applyTeams, describeRules, getTeamName, joinTeam, sanitizeTeamName, sanitizeTeams } from '../utils/teams.js';
 import { formatPlayerName } from '../utils/playerName.js';
 
 export function applyRules(state, rules, context) {
@@ -20,6 +20,10 @@ export class RulesLifecycle {
     }
     if (action.t === 'setTeam') {
       this.setTeam(playerId, action.targetId, action.team);
+      return true;
+    }
+    if (action.t === 'renameTeam') {
+      this.renameTeam(playerId, action.team, action.name);
       return true;
     }
     return false;
@@ -45,16 +49,14 @@ export class RulesLifecycle {
     const client = this.client;
     const state = client.state;
     const target = Object.hasOwn(state.players, targetId) ? state.players[targetId] : null;
-    const isHost = client._isActiveHostId(playerId);
-    const selfSwitch = playerId === targetId && !state.started && state.teams?.assignment === 'random';
     if (
+      !client._isActiveHostId(playerId) ||
       !state.teams ||
       !target ||
       !Number.isInteger(team) ||
       team < 0 ||
       team >= state.teams.count ||
       team === target.team ||
-      (!isHost && !selfSwitch) ||
       state.gameOver ||
       state.pendingBoardRecovery ||
       // Wager and board votes refer to board positions, so boards must not move under them.
@@ -62,7 +64,32 @@ export class RulesLifecycle {
     )
       return;
     joinTeam(state, targetId, team, this.teamContext);
-    client._logActivity(`👥 ${formatPlayerName(target)} joined ${TEAM_INFO[team].name}.`);
+    client._logActivity(`👥 ${formatPlayerName(target)} joined ${getTeamName(state.teamNames, team)}.`);
+    this.publishState();
+  }
+
+  renameTeam(playerId, team, name) {
+    const client = this.client;
+    const state = client.state;
+    const player = Object.hasOwn(state.players, playerId) ? state.players[playerId] : null;
+    if (
+      !state.teams ||
+      !player ||
+      !Number.isInteger(team) ||
+      team < 0 ||
+      team >= state.teams.count ||
+      (player.team !== team && !client._isActiveHostId(playerId)) ||
+      state.gameOver
+    )
+      return;
+    const previous = getTeamName(state.teamNames, team);
+    const teamNames = { ...state.teamNames };
+    const next = sanitizeTeamName(name);
+    if (next) teamNames[team] = next;
+    else delete teamNames[team];
+    if (getTeamName(teamNames, team) === previous) return;
+    state.teamNames = teamNames;
+    client._logActivity(`✏️ ${formatPlayerName(player)} renamed ${previous} to ${getTeamName(state.teamNames, team)}.`);
     this.publishState();
   }
 

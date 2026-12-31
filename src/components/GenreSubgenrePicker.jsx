@@ -29,18 +29,20 @@ export default function GenreSubgenrePicker({
 
   return (
     <>
-      <label>Genres (select one or more)</label>
-      <div className="genre-checkboxes">
-        {GENRES.map((g) => (
-          <label key={g.id} className="checkbox-label inline">
-            <input type="checkbox" checked={genres.includes(g.id)} onChange={() => toggleGenre(g.id)} />
-            {g.label}
-          </label>
-        ))}
-      </div>
+      <fieldset className="field-group">
+        <legend>Genres (select one or more)</legend>
+        <div className="genre-checkboxes">
+          {GENRES.map((g) => (
+            <label key={g.id} className="checkbox-label inline">
+              <input type="checkbox" checked={genres.includes(g.id)} onChange={() => toggleGenre(g.id)} />
+              {g.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
       {showSubgenres && (
-        <>
-          <label>Sub-genres (optional, layered on top of each genre's general pool)</label>
+        <fieldset className="field-group">
+          <legend>Sub-genres (optional, layered on top of each genre's general pool)</legend>
           <div className="subgenre-groups">
             {genres.map((gid) => (
               <div key={gid} className="subgenre-group">
@@ -60,7 +62,7 @@ export default function GenreSubgenrePicker({
               </div>
             ))}
           </div>
-        </>
+        </fieldset>
       )}
     </>
   );

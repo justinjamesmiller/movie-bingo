@@ -1,10 +1,11 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { contentSecurityPolicyPlugin } from './scripts/content-security-policy.js';
 
 // https://vite.dev/config/
 export default defineConfig({
   base: './', // relative asset paths so the build works from any subpath (e.g. GitHub Pages project sites)
-  plugins: [react()],
+  plugins: [react(), contentSecurityPolicyPlugin()],
   test: {
     alias: [{ find: /^npm:@supabase\/supabase-js@[\d.]+$/, replacement: '@supabase/supabase-js' }],
     environment: 'jsdom',

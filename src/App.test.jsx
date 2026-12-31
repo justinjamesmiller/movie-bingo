@@ -191,6 +191,7 @@ vi.mock('./net/relay.js', () => {
 });
 
 import App from './App.jsx';
+import { GameClient } from './net/relay.js';
 import { version as appVersion } from '../package.json';
 import { saveHostCaptchaReceipt } from './utils/hostCaptchaReceipt.js';
 import { isSoundMuted, setSoundMuted } from './utils/sound.js';
@@ -206,6 +207,15 @@ async function hostTutorialView() {
 
 describe('App', () => {
   it('waits for the real verification flow and lazy CAPTCHA modal before creating a game', async () => {
+    let finishCreation;
+    const creation = new Promise((resolve) => {
+      finishCreation = resolve;
+    });
+    const originalHostGame = GameClient.prototype.hostGame;
+    vi.spyOn(GameClient.prototype, 'hostGame').mockImplementationOnce(async function (...args) {
+      await creation;
+      return originalHostGame.apply(this, args);
+    });
     verificationIntegration.enabled = true;
     verificationIntegration.invoke
       .mockResolvedValueOnce({ data: { required: true }, error: null })
@@ -220,15 +230,22 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
     await screen.findByRole('heading', { name: 'Quick host verification' });
     await waitFor(() => expect(turnstile.render).toHaveBeenCalledOnce());
+    expect(document.querySelector('.landing-loader')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Host Game' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
     expect(latestClient).toBeUndefined();
     await act(async () => turnstile.render.mock.calls[0][1].callback('expired-token'));
     expect(screen.getByRole('alert')).toHaveTextContent('Challenge expired');
+    expect(document.querySelector('.landing-loader')).toBeNull();
     expect(latestClient).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
     await waitFor(() => expect(turnstile.render).toHaveBeenCalledTimes(2));
     await act(async () => turnstile.render.mock.calls[1][1].callback('fresh-token'));
-    await screen.findByText('Code: ABCD');
+    await screen.findByText('Creating game...');
     expect(screen.queryByRole('heading', { name: 'Quick host verification' })).toBeNull();
+    expect(document.querySelector('.landing-loader')).not.toBeNull();
+    await act(async () => finishCreation());
+    await screen.findByText('Code: ABCD');
     expect(verificationIntegration.invoke).toHaveBeenLastCalledWith('game-relay', {
       body: { operation: 'verify-host', captchaToken: 'fresh-token' },
       timeout: 15000,
@@ -444,7 +461,6 @@ describe('App', () => {
     const summary = screen.getByRole('region', { name: 'Game catch-up' });
     expect(within(summary).getByText('You missed a vote')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '👍 Agree, it happened' })).toBeInTheDocument();
-    fireEvent.click(within(summary).getByText('View catch-up'));
     expect(within(summary).getByText(/"Trope 1": approved — you did not vote/)).toBeInTheDocument();
     expect(within(summary).getByText(/Adding "Future trope" to the pool unmarked: approved/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss catch-up' }));
@@ -554,7 +570,6 @@ describe('App', () => {
       ];
       latestClient.onState(clientState, 'p1');
     });
-    fireEvent.click(screen.getByText('View catch-up'));
     expect(
       screen.getByText(/Replacing "Off-board accepted trope" with "A new couch scene" \(unmarked\): approved/),
     ).toBeInTheDocument();
@@ -578,7 +593,6 @@ describe('App', () => {
     expect(screen.queryByRole('region', { name: 'Game catch-up' })).toBeNull();
     act(() => latestClient.onEvent({ type: 'connectionStatus', status: 'connected' }));
     expect(screen.getByText('While you were away')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('View catch-up'));
     expect(screen.getByText('New marks on your board: Trope 1.')).toBeInTheDocument();
     expect(screen.getByText('A player updated their wagers.')).toBeInTheDocument();
   });
@@ -813,6 +827,7 @@ describe('App', () => {
   afterEach(() => {
     vi.useRealTimers();
     if (verificationIntegration.enabled) {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     }
@@ -1203,6 +1218,23 @@ describe('App', () => {
     expect(document.querySelectorAll('.bingo-confetti')).toHaveLength(14);
   });
 
+  it('holds a bingo earned while the screen is off until the player returns', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    clientState.started = true;
+    clientState.players.p1.marked = [0, 1, 2, 3];
+    await hostTutorialView();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      clientState.players.p1.marked.push(4);
+      latestClient.onState(clientState, 'p1');
+    });
+    expect(screen.queryByText('🎉 BINGO!')).toBeNull();
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(screen.getByText('🎉 BINGO!')).toBeInTheDocument();
+    visibility.mockRestore();
+  });
+
   it('does not replay historical bingo celebrations from the first loaded state', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
     clientState.started = true;
@@ -1307,6 +1339,25 @@ describe('App', () => {
     expect(savedSession).toBeNull();
   });
 
+  it('keeps the saved session when a resumed game still looks ended to the server', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    savedSession = { code: 'ABCD', myId: 'p1', name: 'Ashley', avatar: '🎬' };
+    savedSessionActive = true;
+    savedSessionCleared = 0;
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect to ABCD' }));
+    await screen.findByRole('button', { name: 'Menu', exact: true });
+
+    savedSessionActive = false;
+    savedSession = { ...savedSession };
+    await act(async () => {
+      latestClient.onEvent({ type: 'gameResumed' });
+    });
+
+    expect(savedSessionCleared).toBe(0);
+    expect(savedSession).not.toBeNull();
+  });
+
   it('requires a host handoff before leaving a game with connected players', async () => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
     render(<App />);
@@ -1330,6 +1381,109 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Join a Game' })).toBeInTheDocument();
     expect(latestClient.addHost).toHaveBeenCalledWith('p2');
     expect(latestClient.leaveGame).toHaveBeenCalledOnce();
+  });
+
+  function joinAsGuest() {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Sidney'), { target: { value: 'Guest' } });
+    fireEvent.change(screen.getByPlaceholderText('ABCD'), { target: { value: 'ABCD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join Game' }));
+  }
+  const seatChoice = { needsChoice: true, name: 'Guest', options: [{ id: 'p2', name: 'Bob' }], allowNew: true };
+
+  it.each([
+    ['claims a disconnected seat', 'claimDisconnectedSeat', /Bob/, ['p2', 'Guest']],
+    ['joins as a new player', 'confirmNewJoin', 'None of these are me — join as a new player', ['Guest']],
+  ])('%s from the join choice', async (_name, method, button, args) => {
+    joinResult = seatChoice;
+    const action = vi.fn().mockResolvedValue({ needsApproval: false });
+    GameClient.prototype[method] = action;
+    joinAsGuest();
+    fireEvent.click(await screen.findByRole('button', { name: button }));
+
+    expect(await screen.findByText('Code: ABCD')).toBeInTheDocument();
+    expect(action).toHaveBeenCalledWith(...args);
+    delete GameClient.prototype[method];
+  });
+
+  it('returns to join setup when a chosen seat cannot be claimed', async () => {
+    joinResult = seatChoice;
+    GameClient.prototype.claimDisconnectedSeat = vi.fn().mockRejectedValue(new Error('That seat was taken.'));
+    joinAsGuest();
+    fireEvent.click(await screen.findByRole('button', { name: /Bob/ }));
+
+    expect(await screen.findByText('That seat was taken.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join Game' })).toBeInTheDocument();
+    expect(latestClient.destroy).toHaveBeenCalledOnce();
+    delete GameClient.prototype.claimDisconnectedSeat;
+  });
+
+  it.each([
+    ['the seat choice', seatChoice, 'Reconnect as an existing player?'],
+    ['waiting for host approval', { needsApproval: true }, '⏳ Waiting for the host'],
+  ])('drops the connection when a player cancels %s', async (_name, result, heading) => {
+    joinResult = result;
+    joinAsGuest();
+    const modal = (await screen.findByRole('heading', { name: heading })).closest('.modal-content');
+    fireEvent.click(within(modal).getByRole('button', { name: /Cancel/ }));
+
+    expect(screen.queryByRole('heading', { name: heading })).toBeNull();
+    expect(latestClient.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('lets a disconnected player cancel and retry reconnecting', async () => {
+    await hostTutorialView();
+    latestClient.cancelReconnect = vi.fn(() => latestClient.onEvent({ type: 'reconnectCancelled' }));
+    latestClient.retryReconnect = vi.fn(() => latestClient.onEvent({ type: 'reconnectStarted' }));
+    act(() => latestClient.onEvent({ type: 'connectionStatus', status: 'disconnected' }));
+
+    const button = await screen.findByRole('button', { name: 'Cancel reconnect' }, { timeout: 6000 });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: '↻ Reconnect' }));
+
+    expect(latestClient.cancelReconnect).toHaveBeenCalledOnce();
+    expect(latestClient.retryReconnect).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Cancel reconnect' })).toBeInTheDocument();
+  }, 10_000);
+
+  it.each([
+    ['✅ Approve', 'approveJoinRequest', []],
+    ['❌ Deny', 'denyJoinRequest', [false]],
+    ['❌ Deny & Rotate Game Code', 'denyJoinRequest', [true]],
+  ])('sends the host decision "%s" on a join request', async (button, method, args) => {
+    await hostTutorialView();
+    latestClient[method] = vi.fn();
+    act(() => latestClient.onState({ ...clientState, pendingJoinRequest: { id: 'p3', name: 'Cleo' } }, 'p1'));
+    fireEvent.click(await screen.findByRole('button', { name: button, exact: true }));
+
+    expect(latestClient[method]).toHaveBeenCalledWith(...args);
+  });
+
+  it('removes a player only after the host confirms', async () => {
+    await hostTutorialView();
+    latestClient.kickPlayer = vi.fn();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove', exact: true }));
+    expect(latestClient.kickPlayer).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Player' }));
+
+    expect(latestClient.kickPlayer).toHaveBeenCalledWith('p2');
+  });
+
+  it.each([
+    ['returns home after deleting', () => Promise.resolve(), 'Join a Game'],
+    ['stays in the game when deleting fails', () => Promise.reject(new Error('Delete failed.')), 'Delete failed.'],
+  ])('%s a game', async (_name, deleteGame, expected) => {
+    await hostTutorialView();
+    latestClient.deleteGame = vi.fn(deleteGame);
+    fireEvent.click(screen.getByRole('button', { name: 'Menu', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced Options', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Host Settings', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete Game/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '🗑️ Delete Game', exact: true }));
+
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText('Code: ABCD') === null).toBe(expected === 'Join a Game');
   });
 
   it('shows a visible notice when the secure relay rejects an update', async () => {
@@ -1375,6 +1529,30 @@ describe('App', () => {
 
     expect(latestClient.setHostRecoveryPassword).toHaveBeenCalledWith('long secure phrase');
     expect(await screen.findByText(/Host recovery password saved/)).toBeInTheDocument();
+  });
+
+  it('asks a new player to verify only when the server requires it, then finishes joining', async () => {
+    verificationIntegration.enabled = true;
+    verificationIntegration.invoke
+      .mockResolvedValueOnce({ data: { required: true }, error: null })
+      .mockResolvedValueOnce({ data: { required: false, receipt: 'player-receipt' }, error: null });
+    const join = vi
+      .spyOn(GameClient.prototype, 'joinGame')
+      .mockRejectedValueOnce(Object.assign(new Error('Please verify.'), { status: 428 }));
+    const turnstile = { render: vi.fn().mockReturnValue('widget'), remove: vi.fn() };
+    vi.stubGlobal('turnstile', turnstile);
+    vi.stubEnv('VITE_TURNSTILE_SITE_KEY', 'test-site-key');
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Sidney'), { target: { value: 'Guest' } });
+    fireEvent.change(screen.getByPlaceholderText('ABCD'), { target: { value: 'ABCD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join Game' }));
+    await screen.findByRole('heading', { name: 'Quick player verification' });
+    await waitFor(() => expect(turnstile.render).toHaveBeenCalledOnce());
+    await act(async () => turnstile.render.mock.calls[0][1].callback('token'));
+    await screen.findByText('Code: ABCD');
+    expect(join).toHaveBeenCalledTimes(2);
+    expect(verificationIntegration.invoke.mock.calls[0][1].body).toEqual({ operation: 'verify-host', purpose: 'join' });
   });
 
   it('passes a typed host recovery password through joining without persisting it', async () => {
@@ -1585,6 +1763,24 @@ describe('App', () => {
     expect(screen.getByText('Kitchen scene')).toBeInTheDocument();
     expect(screen.queryByLabelText('Movie timestamp')).toBeNull();
     expect(screen.queryByLabelText('Scene note')).toBeNull();
+  });
+
+  it('shows a call immediately while sending and undoes it if the server never saves it', async () => {
+    clientState.started = true;
+    render(<App />);
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
+    await screen.findByText('Code: ABCD');
+    let finish;
+    latestClient.toggleCall = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Board space: Trope 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Advanced actions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Call it next/ }));
+    expect(screen.getByRole('button', { name: 'Board space: Trope 1, called, sending' })).toHaveClass('sending');
+
+    await act(async () => finish(null));
+    expect(screen.getByRole('button', { name: 'Board space: Trope 1' })).not.toHaveClass('called', 'sending');
   });
 
   it('offers to keep or drop a missed call and preserves the call when kept', async () => {

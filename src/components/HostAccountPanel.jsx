@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import ConfirmModal from './ConfirmModal.jsx';
 
-export default function HostAccountPanel({ account, onResume, busy }) {
+export default function HostAccountPanel({ account, onResume, onDeleted, busy }) {
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
@@ -9,6 +12,7 @@ export default function HostAccountPanel({ account, onResume, busy }) {
   const [nextCursor, setNextCursor] = useState(null);
   const [loadingGames, setLoadingGames] = useState(false);
   const request = useRef(0);
+  const emailInput = useRef(null);
 
   async function loadGames(cursor) {
     const id = ++request.current;
@@ -31,6 +35,8 @@ export default function HostAccountPanel({ account, onResume, busy }) {
     setNextCursor(null);
     setError('');
     setSent(false);
+    setCode('');
+    setDeleteTarget(null);
     if (account.user) loadGames();
     else setLoadingGames(false);
     return () => {
@@ -40,14 +46,48 @@ export default function HostAccountPanel({ account, onResume, busy }) {
 
   async function sendLink(event) {
     event.preventDefault();
+    if (busy || sending) return;
     setSending(true);
     setError('');
     setSent(false);
     try {
       await account.requestLink(email);
+      setCode('');
       setSent(true);
     } catch (failure) {
-      setError(failure.message || 'Could not send a sign-in link.');
+      setError(failure.message || 'Could not send a sign-in email.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function verifyCode(event) {
+    event.preventDefault();
+    if (busy || sending || !emailInput.current.reportValidity()) return;
+    setSending(true);
+    setError('');
+    try {
+      await account.verifyCode(email, code);
+      setCode('');
+      setSent(false);
+    } catch (failure) {
+      setError(failure.message || 'Could not verify your sign-in code. Request a new email and try again.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function deleteGame() {
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    setSending(true);
+    setError('');
+    try {
+      await account.deleteGame(target);
+      setGames((previous) => previous.filter((game) => game.code !== target));
+      onDeleted?.(target);
+    } catch (failure) {
+      setError(failure.message || 'Could not delete that game.');
     } finally {
       setSending(false);
     }
@@ -90,6 +130,9 @@ export default function HostAccountPanel({ account, onResume, busy }) {
                 </p>
                 <button className="btn" disabled={busy || sending} onClick={() => onResume(game.code)}>
                   Resume {game.code}
+                </button>{' '}
+                <button className="btn disagree" disabled={busy || sending} onClick={() => setDeleteTarget(game.code)}>
+                  Delete {game.code}
                 </button>
               </li>
             ))}
@@ -104,38 +147,80 @@ export default function HostAccountPanel({ account, onResume, busy }) {
           )}
         </>
       ) : (
-        <form onSubmit={sendLink}>
-          <p className="hint">
-            Optionally sign up or sign in with an email link for account-based recovery. Guests can host with or without
-            a recovery password, and players can join by code without accounts. When enabled, human verification is
-            required before sending a link.
-          </p>
-          <label htmlFor="host-account-email">Host account email</label>
-          <input
-            id="host-account-email"
-            type="email"
-            autoComplete="email"
-            maxLength={254}
-            required
-            value={email}
-            onChange={(event) => {
-              setEmail(event.target.value);
-              setSent(false);
-            }}
-          />
-          <button className="btn primary" disabled={busy || sending || !email.trim()} type="submit">
-            {sending ? 'Sending...' : 'Email me a sign-in link'}
-          </button>
-          {sent && (
-            <p role="status">
-              If this address can sign in, a link has been sent. Check your inbox and spam folder. You can request
-              another link if it expires. Open it in the same browser and profile to reuse any host verification.
-              Another browser or device may require verification again before hosting.
+        <>
+          <form onSubmit={sendLink}>
+            <p className="hint">
+              Optionally sign up or sign in with an email link or code for account-based recovery. Guests can host with
+              or without a recovery password, and players can join by code without accounts. When enabled, human
+              verification is required before sending a sign-in email.
             </p>
-          )}
-        </form>
+            <label htmlFor="host-account-email">Host account email</label>
+            <input
+              id="host-account-email"
+              ref={emailInput}
+              type="email"
+              autoComplete="email"
+              maxLength={254}
+              required
+              disabled={busy || sending}
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setSent(false);
+                setCode('');
+              }}
+            />
+            <button className="btn primary" disabled={busy || sending || !email.trim()} type="submit">
+              {sending ? 'Please wait...' : 'Email me a sign-in link or code'}
+            </button>
+            {sent && (
+              <p role="status">
+                If this address can sign in, an email has been sent. Check your inbox and spam folder. Click the link or
+                enter its six-digit code below. In an installed Home Screen app, return here and enter the code to sign
+                in inside the app. Another browser or device may require verification again before hosting.
+              </p>
+            )}
+          </form>
+          <form onSubmit={verifyCode}>
+            <p className="hint">
+              Already have an email? Use the same email address above and its code below, even after reopening this
+              page. The link and code are one-time alternatives; use the latest email. If either expires, request a new
+              email.
+            </p>
+            <label htmlFor="host-account-code">Email sign-in code</label>
+            <input
+              id="host-account-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={12}
+              pattern="[0-9]{6}"
+              title="Enter the six-digit code from your email."
+              required
+              disabled={busy || sending}
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\s/g, ''))}
+            />
+            <button
+              className="btn primary"
+              disabled={busy || sending || !email.trim() || !/^\d{6}$/.test(code)}
+              type="submit"
+            >
+              Sign in with code
+            </button>
+          </form>
+        </>
       )}
       {(error || account.error) && <p role="alert">{error || account.error}</p>}
+      {deleteTarget && (
+        <ConfirmModal
+          title={`Delete game ${deleteTarget}?`}
+          message="This permanently removes the game for everyone. It can't be undone."
+          confirmLabel="🗑️ Delete Game"
+          onConfirm={deleteGame}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
     </section>
   );
 }

@@ -2,11 +2,9 @@
 // trope count and wagered-trope hit rate, using data already fully
 // replicated to every client (no protocol changes needed beyond the
 // gameOver flag itself).
-import { useState } from 'react';
 import ModalShell from './ModalShell.jsx';
 import SuperlativeBadge from './SuperlativeBadge.jsx';
 import { formatPlayerName } from '../utils/playerName.js';
-import { buildRecapData, shareRecap } from '../utils/recapImage.js';
 
 export default function GameOverModal({
   players,
@@ -22,25 +20,8 @@ export default function GameOverModal({
   onClose,
   watchState = {},
   teamStandings = [],
-  board,
-  marked,
   onPlayAgain,
 }) {
-  const [shareStatus, setShareStatus] = useState('');
-
-  async function handleShare() {
-    setShareStatus('Creating your recap…');
-    try {
-      const result = await shareRecap(
-        buildRecapData({ movie, players, bingoCounts, teamStandings, latestAwards }),
-        board && { board, marked },
-      );
-      setShareStatus(result === 'downloaded' ? 'Recap image saved.' : '');
-    } catch {
-      setShareStatus('Could not create the recap image.');
-    }
-  }
-
   const successfulCalls = Object.entries(watchState.acceptedCalls || {});
   const debates = (watchState.claimHistory || [])
     .filter((entry) => !entry.approved || entry.kind === 'unmark')
@@ -223,20 +204,12 @@ export default function GameOverModal({
           </ul>
         </div>
         <p className="hint">🏆 most tropes marked · 🎉 most bingos · 🎯 most wagers hit</p>
-        <div className="claim-vote-buttons">
-          <button type="button" className="btn" onClick={handleShare}>
-            📤 Share recap
-          </button>
-          {onPlayAgain && (
+        {onPlayAgain && (
+          <div className="claim-vote-buttons">
             <button type="button" className="btn primary" onClick={onPlayAgain}>
               🔁 Play another
             </button>
-          )}
-        </div>
-        {shareStatus && (
-          <p className="hint" role="status">
-            {shareStatus}
-          </p>
+          </div>
         )}
         <button className="btn modal-footer" onClick={onClose}>
           Close

@@ -3,13 +3,16 @@ import { getSupabaseClient } from '../net/supabaseClient.js';
 import { RelayApi } from '../net/relayApi.js';
 import { getHostCaptchaReceipt, saveHostCaptchaReceipt } from '../utils/hostCaptchaReceipt.js';
 
+const cancelledError = (request) =>
+  new Error(request?.purpose === 'join' ? 'Verification cancelled.' : 'Host verification cancelled.');
+
 export function useHostVerification() {
   const [challenge, setChallenge] = useState(null);
   const pending = useRef(null);
 
   const cancel = useCallback(() => {
     if (pending.current) pending.current.cancelled = true;
-    pending.current?.reject?.(new Error('Host verification cancelled.'));
+    pending.current?.reject?.(cancelledError(pending.current));
     pending.current = null;
     setChallenge(null);
   }, []);
@@ -17,29 +20,30 @@ export function useHostVerification() {
   useEffect(
     () => () => {
       if (pending.current) pending.current.cancelled = true;
-      pending.current?.reject?.(new Error('Host verification cancelled.'));
+      pending.current?.reject?.(cancelledError(pending.current));
       pending.current = null;
     },
     [],
   );
 
-  const verifyHost = useCallback(async (email) => {
+  const verifyHost = useCallback(async (email, { purpose } = {}) => {
     if (pending.current) throw new Error('Host verification is already in progress.');
-    const request = { cancelled: false };
+    const request = { cancelled: false, purpose };
     pending.current = request;
     try {
       const supabase = await getSupabaseClient();
       const api = new RelayApi(() => supabase);
       await api.ensureAuthenticated();
       const receipt = getHostCaptchaReceipt();
-      const values = { ...(receipt && { receipt }), ...(email && { email }) };
+      const values = { ...(receipt && { receipt }), ...(email && { email }), ...(purpose && { purpose }) };
       const result = await api.request('verify-host', values, { timeout: 15000 });
-      if (request.cancelled) throw new Error('Host verification cancelled.');
+      if (request.cancelled) throw cancelledError(request);
       if (
         result?.required === false &&
         (result.receipt === null || (typeof result.receipt === 'string' && result.receipt.length > 0))
       ) {
-        saveHostCaptchaReceipt(result.receipt);
+        // A null receipt means this check is off; keep any receipt the other check still needs.
+        if (result.receipt) saveHostCaptchaReceipt(result.receipt);
         return;
       }
       if (result?.required !== true) throw new Error('Could not read host verification status.');

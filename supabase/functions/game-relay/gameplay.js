@@ -26,6 +26,7 @@ export async function executeGameplay({
   initialRoom,
   requestId,
   viewBatch,
+  knownRevision,
   defer,
   report = reportSecurityEvent,
   timings = createPhaseTimings(report),
@@ -84,7 +85,9 @@ export async function executeGameplay({
     const result = applyServerGameAction(snapshot, playerId, action, viewBatch);
     const changed = JSON.stringify(result.state) !== JSON.stringify(room.state);
     if (!requestId && !changed) {
-      return reply({ ok: true, state: room.state, revision: room.revision, code });
+      // A caller that already has this revision doesn't need the whole game again.
+      const state = knownRevision === room.revision ? undefined : room.state;
+      return reply({ ok: true, state, revision: room.revision, code });
     }
     if (changed) result.state.rev = (room.state.rev || 0) + 1;
     const commit = await timings.measure('commit', () =>

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { requireHostCaptcha, verifyHostCaptcha } from './hostCaptcha.js';
+import { requireHostCaptcha, requirePlayerCaptcha, verifyHostCaptcha } from './hostCaptcha.js';
 
 const environment = {
   HOST_CAPTCHA_ENABLED: 'true',
@@ -26,6 +26,26 @@ afterEach(() => {
 });
 
 describe('server host CAPTCHA enforcement', () => {
+  it('leaves joining open unless player verification is turned on, independently of hosting', async () => {
+    await expect(requirePlayerCaptcha(options)).resolves.toBeUndefined();
+    expect(await verifyHostCaptcha({ ...options, body: { purpose: 'join' } })).toMatchObject({ required: false });
+
+    vi.stubGlobal('Deno', {
+      env: {
+        get: (name) => ({ ...environment, HOST_CAPTCHA_ENABLED: 'false', PLAYER_CAPTCHA_ENABLED: 'true' })[name],
+      },
+    });
+    await expect(requirePlayerCaptcha(options)).rejects.toMatchObject({ status: 428 });
+    await expect(requirePlayerCaptcha({ user: account, sessionId: 'a' })).resolves.toBeUndefined();
+    expect(await verifyHostCaptcha({ ...options, body: {} })).toMatchObject({ required: false, receipt: null });
+    expect(await verifyHostCaptcha({ ...options, body: { purpose: 'join' } })).toEqual({ required: true });
+    const { receipt } = await verifyHostCaptcha({
+      ...options,
+      body: { purpose: 'join', captchaToken: 'challenge' },
+    });
+    await expect(requirePlayerCaptcha({ ...options, receipt })).resolves.toBeUndefined();
+  });
+
   it('requires a signed receipt for creation, and verifies a challenge once without sliding its expiry', async () => {
     await expect(requireHostCaptcha(options)).rejects.toMatchObject({ status: 428 });
     expect(await verifyHostCaptcha({ ...options, body: {} })).toEqual({ required: true });

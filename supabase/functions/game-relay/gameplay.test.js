@@ -78,6 +78,16 @@ function fixture() {
 }
 
 describe('gameplay request snapshot reuse', () => {
+  it('leaves out the game state only when the caller already has that revision', async () => {
+    const { input, room } = fixture();
+    input.action = { t: 'settleClaim' };
+    const current = await executeGameplay({ ...input, knownRevision: room.revision });
+    expect(current.body).toMatchObject({ ok: true, revision: room.revision });
+    expect(current.body.state).toBeUndefined();
+    const behind = await executeGameplay({ ...input, knownRevision: room.revision - 1 });
+    expect(behind.body.state).toEqual(room.state);
+  });
+
   it('records idempotent no-ops without broadcasting or advancing the revision', async () => {
     const { input, service, room, broadcast } = fixture();
     input.action = { t: 'settleClaim' };

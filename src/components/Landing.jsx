@@ -26,6 +26,7 @@ export default function Landing({
   onRejoin,
   account,
   onResumeHostGame,
+  onHostGameDeleted,
 }) {
   const [hostName, setHostName] = useState('');
   const [hostRecoveryPassword, setHostRecoveryPassword] = useState('');
@@ -263,17 +264,9 @@ export default function Landing({
         <button className="btn primary" disabled={busy || account?.loading} onClick={handleHostClick}>
           Host Game
         </button>
-        <p className="hint">
-          {account?.user
-            ? 'Your host account recovers this game without a separate password.'
-            : 'Host as a guest, or optionally sign in below for account-based game recovery.'}
-        </p>
-        <p className="hint">
-          When enabled, Quick host verification is required before hosting or requesting a sign-in link. A valid
-          verified session skips another challenge for up to 12 hours. Joining and reconnecting do not need it.
-        </p>
         {!account?.user && (
           <>
+            <p className="hint">Host as a guest, or optionally sign in below for account-based game recovery.</p>
             <label htmlFor="host-recovery-password">Host recovery password (optional)</label>
             <input
               id="host-recovery-password"
@@ -339,7 +332,7 @@ export default function Landing({
       </div>
       {account && (
         <Suspense fallback={<p role="status">Loading host account...</p>}>
-          <HostAccountPanel account={account} onResume={onResumeHostGame} busy={busy} />
+          <HostAccountPanel account={account} onResume={onResumeHostGame} onDeleted={onHostGameDeleted} busy={busy} />
         </Suspense>
       )}
       <ErrorModal message={localError || error} onClose={() => (localError ? setLocalError('') : onDismissError())} />

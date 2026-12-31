@@ -125,8 +125,19 @@ describe('GameOverModal', () => {
   it('calls onClose when the Close button is clicked', () => {
     const onClose = vi.fn();
     render(<GameOverModal players={[player()]} onClose={onClose} />);
+    expect(screen.queryByRole('button', { name: /share recap/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /play another/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Play another available to hosts without recap sharing', () => {
+    const onPlayAgain = vi.fn();
+    render(<GameOverModal players={[player()]} isHost onPlayAgain={onPlayAgain} onClose={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: '🏁 Game Over — Recap' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /share recap/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /play another/i }));
+    expect(onPlayAgain).toHaveBeenCalledOnce();
   });
 
   it('lets non-hosts open the saved movie details from the recap', () => {

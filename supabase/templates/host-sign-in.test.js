@@ -10,7 +10,10 @@ describe('host sign-in email', () => {
 
     const template = readFileSync(path, 'utf8');
     const url = 'https://example.com/verify?token=example&type=email';
-    const html = template.replaceAll('{{ .ConfirmationURL }}', url.replaceAll('&', '&amp;'));
+    expect(template).toContain('{{ .Token }}');
+    const html = template
+      .replaceAll('{{ .ConfirmationURL }}', url.replaceAll('&', '&amp;'))
+      .replaceAll('{{ .Token }}', '123456');
     const email = new DOMParser().parseFromString(html, 'text/html');
     const links = [...email.querySelectorAll('a')];
 
@@ -19,5 +22,9 @@ describe('host sign-in email', () => {
     expect(links[0].textContent.trim()).toBe('Sign in to Movie Bingo');
     expect(email.body.textContent).toMatch(/same browser and profile.*reuse any host verification/s);
     expect(email.body.textContent).toMatch(/another browser or device.*verify again before hosting/s);
+    expect(email.body.textContent).toContain('123456');
+    expect(email.body.textContent).toMatch(
+      /installed app.*paste the code into Email sign-in\s+code.*Sign in with code/s,
+    );
   });
 });

@@ -12,7 +12,7 @@ import { broadcastMessages } from './broadcast.js';
 import { createPhaseTimings } from './performance.js';
 import { recordAwardTransitions } from '../../../src/utils/superlatives.js';
 import { isVerifiedHostAccount } from '../../../src/utils/hostAccount.js';
-import { requireHostCaptcha, verifyHostCaptcha } from './hostCaptcha.js';
+import { requireHostCaptcha, requirePlayerCaptcha, signInEmailKey, verifyHostCaptcha } from './hostCaptcha.js';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -25,6 +25,7 @@ const corsHeaders = {
   'Access-Control-Max-Age': '7200',
 };
 const MAX_ROOM_PLAYERS = 32;
+const EMAIL_APPROVAL_MS = 5 * 60 * 1000;
 const RECOVERY_PASSWORD_ITERATIONS = 310000;
 const MIN_RECOVERY_PASSWORD_LENGTH = 2;
 const MAX_RECOVERY_PASSWORD_LENGTH = 128;
@@ -415,7 +416,19 @@ async function resumeHostGame(user, body) {
   return json({ playerId: recovered.playerId, state: recovered.state, revision: recovered.revision });
 }
 
-async function joinRoom(user, body) {
+/** Lets the send-auth-email hook deliver one email to an address that just passed verification. */
+async function approveSignInEmail(email) {
+  const emailHash = await signInEmailKey(email);
+  if (!emailHash) return true;
+  const now = Date.now();
+  await service.from('bingo_email_approvals').delete().lt('expires_at', new Date(now).toISOString());
+  const { error } = await service
+    .from('bingo_email_approvals')
+    .upsert({ email_hash: emailHash, expires_at: new Date(now + EMAIL_APPROVAL_MS).toISOString() });
+  return !error;
+}
+
+async function joinRoom(user, body, sessionId) {
   const { code, requestedPlayerId, newSeat = false } = body;
   if (!validCode(code) || (requestedPlayerId != null && !validPlayerId(requestedPlayerId))) {
     return json({ error: 'Invalid game code.' }, 400);
@@ -456,6 +469,14 @@ async function joinRoom(user, body) {
   }
   if (Object.keys(room.state.players || {}).length >= MAX_ROOM_PLAYERS) {
     return json({ error: 'This game is full.' }, 409);
+  }
+
+  // Only new seats are challenged; returning members were answered above.
+  try {
+    await requirePlayerCaptcha({ receipt: body.hostCaptchaReceipt, user, sessionId });
+  } catch (error) {
+    if (!error.status) throw error;
+    return json({ error: error.message }, error.status);
   }
 
   const assignedId = randomPlayerId();
@@ -527,8 +548,9 @@ async function commitRoomState(code, state, expectedRevision, expiresAt, newCode
   });
 }
 
-async function processGameplay(code, playerId, action, userId, initialRoom, requestId, viewBatch) {
+async function processGameplay(code, playerId, action, userId, initialRoom, requestId, viewBatch, knownRevision) {
   const result = await executeGameplay({
+    knownRevision,
     service,
     broadcast,
     broadcastMany: (roomCode, messages, sender) => broadcastMessages(service, roomCode, messages, sender),
@@ -682,6 +704,37 @@ async function publish(user, body) {
   });
 }
 
+async function deleteGame(user, body) {
+  const { code, playerId: memberId } = body;
+  if (!validCode(code) || (memberId != null && !validPlayerId(memberId))) {
+    return json({ error: 'Invalid delete request.' }, 400);
+  }
+  const { data: room, error: roomError } = await service
+    .from('bingo_rooms')
+    .select('code, host_account_user_id')
+    .eq('code', code)
+    .maybeSingle();
+  if (roomError) return json({ error: 'Could not delete the game.' }, 500);
+  if (!room) return json({ error: 'No game was found with that code.' }, 404);
+
+  let allowed = isVerifiedHostAccount(user) && room.host_account_user_id === user.id;
+  if (!allowed && memberId) {
+    const { data: member } = await membershipQuery(code, user.id, memberId).maybeSingle();
+    allowed = !!member?.is_host && member.status === 'active';
+  }
+  if (!allowed) return json({ error: 'Only a host can delete this game.' }, 403);
+
+  // Members and action receipts are removed by their foreign-key cascades.
+  const { error } = await service.from('bingo_rooms').delete().eq('code', code);
+  if (error) return json({ error: 'Could not delete the game.' }, 500);
+  try {
+    await broadcast(code, { t: 'gameDeleted' }, 'pserver');
+  } catch {
+    reportSecurityEvent('relay_delivery_pending', 'delete-game', 200);
+  }
+  return json({ ok: true });
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
@@ -703,7 +756,11 @@ Deno.serve(async (request) => {
         if (body.operation === 'verify-host' || body.operation === 'create') {
           try {
             if (body.operation === 'verify-host') {
-              return json(await verifyHostCaptcha({ body, user, sessionId: identity.sessionId }));
+              const verification = await verifyHostCaptcha({ body, user, sessionId: identity.sessionId });
+              if (body.email && verification.required === false && !(await approveSignInEmail(body.email))) {
+                return json({ error: 'Could not prepare your sign-in email. Please retry.' }, 500);
+              }
+              return json(verification);
             }
             await requireHostCaptcha({ receipt: body.hostCaptchaReceipt, user, sessionId: identity.sessionId });
           } catch (error) {
@@ -716,9 +773,8 @@ Deno.serve(async (request) => {
         if (body.operation === 'report-problem') return await reportProblem(user, body);
         if (body.operation === 'list-host-games') return await listHostGames(user, body);
         if (body.operation === 'resume-host-game') return await resumeHostGame(user, body);
-        if (body.operation === 'join') return await joinRoom(user, body);
+        if (body.operation === 'join') return await joinRoom(user, body, identity.sessionId);
         if (body.operation === 'set-host-recovery-password') return await setHostRecoveryPassword(user, body);
-        if (body.operation === 'recover-host') return await recoverHost(user, body);
         if (body.operation === 'join-status') {
           const { code, playerId: memberId } = body;
           if (!validCode(code) || !validPlayerId(memberId)) return json({ error: 'Invalid join status request.' }, 400);
@@ -752,11 +808,21 @@ Deno.serve(async (request) => {
           return json({ ok: true });
         }
         if (body.operation === 'claim-seat') return await claimSeat(user, body);
+        if (body.operation === 'delete-game') return await deleteGame(user, body);
         if (body.operation === 'publish') return await publish(user, body);
         if (body.operation === 'heartbeat') {
           const { code, playerId: memberId } = body;
           if (!validCode(code) || !validPlayerId(memberId)) return json({ error: 'Invalid heartbeat.' }, 400);
           const { data: member } = await membershipQuery(code, user.id, memberId).maybeSingle();
+          if (!member) {
+            const { data: room, error } = await service
+              .from('bingo_rooms')
+              .select('code')
+              .eq('code', code)
+              .maybeSingle();
+            // Tells a player who missed the deletion notice to stop reconnecting.
+            if (!error && !room) return json({ error: 'This game no longer exists.' }, 404);
+          }
           if (!member || member.status !== 'active') return json({ error: 'Active membership required.' }, 403);
           if (member.is_host) {
             const { error } = await service
@@ -765,7 +831,16 @@ Deno.serve(async (request) => {
               .eq('code', code);
             if (error) return json({ error: 'Could not update host presence.' }, 500);
           }
-          return await processGameplay(code, member.player_id, { t: 'settleClaim' }, user.id);
+          return await processGameplay(
+            code,
+            member.player_id,
+            { t: 'settleClaim' },
+            user.id,
+            null,
+            undefined,
+            undefined,
+            body.revision,
+          );
         }
         if (body.operation === 'leave') {
           const { code, playerId: memberId } = body;

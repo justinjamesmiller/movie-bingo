@@ -178,7 +178,9 @@ export class RelayTransport {
         throw new Error('Could not restore your authenticated player seat.');
       }
       await client._connectChannel(code);
-    } catch {
+    } catch (error) {
+      // The heartbeat confirms whether the room is really gone.
+      if (error.status === 404) await client._heartbeat().catch(() => {});
       if (client.channel && client.channel !== oldChannel) client.supabase.removeChannel(client.channel);
       if (!client._destroyed) {
         client.channel = oldChannel;

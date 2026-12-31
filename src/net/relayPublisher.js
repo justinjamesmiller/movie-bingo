@@ -42,7 +42,8 @@ export class RelayPublisher {
       let result;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          result = await client._relayRequest('publish', values);
+          // A stalled request must fail eventually, or later actions wait behind it forever.
+          result = await client._relayRequest('publish', values, { timeout: 15_000 });
           break;
         } catch (error) {
           if (!requestId || !error.retryable || attempt === 2) throw error;

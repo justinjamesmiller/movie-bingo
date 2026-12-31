@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { clearSavedSession, getSavedSession, getSavedSnapshot } from './net/gameSessionStore.js';
 import { GENRES, SUBGENRES_BY_GENRE, CENTER_INDEX } from './data/tropeSettings.js';
 import { getCompletedLines, getCompletedLineCells } from './utils/bingoLines.js';
-import { TEAM_INFO, getTeamStandings } from './utils/teams.js';
+import { findNewBingo, getBingoBaseline } from './utils/bingoCelebration.js';
+import { TEAM_INFO, getTeamName, getTeamStandings } from './utils/teams.js';
 import GameRulesModal from './components/GameRulesModal.jsx';
 import { isWakeLockSupported, useWakeLock } from './hooks/useWakeLock.js';
 import {
@@ -82,6 +83,7 @@ import { GameCatchUpTracker, mergeCatchUp } from './utils/gameCatchUp.js';
 import GameCatchUp from './components/GameCatchUp.jsx';
 import { useHostAccount } from './hooks/useHostAccount.js';
 import { useHostVerification } from './hooks/useHostVerification.js';
+import { useSendingTaps } from './hooks/useSendingTaps.js';
 import { getSupabaseClient } from './net/supabaseClient.js';
 import { sendProblemReport } from './net/problemReport.js';
 import { describeDiagnostics, recordDiagnostic } from './utils/diagnostics.js';
@@ -175,6 +177,7 @@ function App() {
   const [dismissedClaimId, setDismissedClaimId] = useState(null);
   const [expiredClaimId, setExpiredClaimId] = useState(null);
   const [pendingSubmissions, setPendingSubmissions] = useState(0);
+  const [sendingTaps, sendTap] = useSendingTaps();
   const [readyPending, setReadyPending] = useState(false);
   const [catchUp, setCatchUp] = useState(null);
   const catchUpTrackerRef = useRef(null);
@@ -213,6 +216,7 @@ function App() {
   const [hostRecoveryPasswordOpen, setHostRecoveryPasswordOpen] = useState(false);
   const [movieIdentityModalOpen, setMovieIdentityModalOpen] = useState(false);
   const [endGameConfirmOpen, setEndGameConfirmOpen] = useState(false);
+  const [deleteGameConfirmOpen, setDeleteGameConfirmOpen] = useState(false);
   const [inviteQrOpen, setInviteQrOpen] = useState(false);
   const [soundMuted, setSoundMutedState] = useState(() => isSoundMuted());
   const [customTropeModalOpen, setCustomTropeModalOpen] = useState(false);
@@ -245,6 +249,7 @@ function App() {
   const myIdRef = useRef(null);
   const bingoBannerTimeoutRef = useRef(null);
   const bingoBannerIdRef = useRef(0);
+  const pendingBingoRef = useRef(null);
   const finaleBannerTimeoutRef = useRef(null);
   const [theme, setTheme] = useState('dark');
   const [keepAwake, setKeepAwake] = useState(initialKeepAwake);
@@ -366,7 +371,9 @@ function App() {
 
   useEffect(() => {
     let current = true;
-    if (account.loading) return;
+    // Only the home screen offers Rejoin. Checking mid-game can read a just-resumed game as
+    // still ended and discard the saved session.
+    if (account.loading || screen !== 'landing') return;
     if (!savedSession) {
       setSavedSessionStatus('none');
       return () => {
@@ -398,7 +405,7 @@ function App() {
     return () => {
       current = false;
     };
-  }, [savedSession, browserOffline, account.loading, account.client, account.identity?.id]);
+  }, [savedSession, browserOffline, account.loading, account.client, account.identity?.id, screen]);
 
   // Only surface a drop that persists -- a transient websocket blip usually
   // heals within a second or two and isn't worth alarming the table over.
@@ -414,6 +421,24 @@ function App() {
     }, CONNECTION_LOST_GRACE_MS);
     return () => clearTimeout(timer);
   }, [connectionStatus, browserOffline]);
+
+  function celebrateBingo(message) {
+    bingoBannerIdRef.current += 1;
+    setBingoBanner({ id: bingoBannerIdRef.current, message });
+    playBingoSound();
+    clearTimeout(bingoBannerTimeoutRef.current);
+    bingoBannerTimeoutRef.current = setTimeout(() => setBingoBanner(null), 4000);
+  }
+
+  useEffect(() => {
+    const showMissedBingo = () => {
+      if (document.visibilityState === 'hidden' || !pendingBingoRef.current) return;
+      celebrateBingo(pendingBingoRef.current.message);
+      pendingBingoRef.current = null;
+    };
+    document.addEventListener('visibilitychange', showMissedBingo);
+    return () => document.removeEventListener('visibilitychange', showMissedBingo);
+  }, []);
 
   useEffect(() => {
     recordDiagnostic('App opened');
@@ -665,9 +690,8 @@ function App() {
     setBoardViewerPlayerId(null);
     const badgeTracker = createBadgeAchievementTracker();
     setBadgeAnnouncements([]);
-    let previousBingoCounts = null;
-    let previousBingoCode = null;
-    let previousRulesKey = null;
+    let previousBingo = previousSnapshot?.state ? getBingoBaseline(previousSnapshot.state) : null;
+    pendingBingoRef.current = null;
     const client = new GameClient({
       supabase,
       onState: (state, id) => {
@@ -700,42 +724,26 @@ function App() {
         const achievements = badgeTracker.update(state);
         if (badgeTracker.watchVersion !== previousBadgeWatch) setBadgeAnnouncements([]);
         if (achievements.length) setBadgeAnnouncements((queue) => [...queue, achievements].slice(-12));
-        const nextCounts = Object.fromEntries(
-          Object.entries(visibleState.players).map(([playerId, player]) => [
-            playerId,
-            getCompletedLines(player.marked, visibleState.winPatterns).length,
-          ]),
-        );
-        const rulesKey = JSON.stringify([
-          visibleState.winPatterns,
-          visibleState.teams,
-          visibleState.seatOrder.map((playerId) => visibleState.players[playerId]?.team),
-        ]);
-        const completions =
-          previousBingoCounts && previousBingoCode === state.code && previousRulesKey === rulesKey
-            ? visibleState.seatOrder
-                .map((playerId) => ({ playerId, player: visibleState.players[playerId], count: nextCounts[playerId] }))
-                .filter(({ playerId, player, count }) => player && count > (previousBingoCounts[playerId] ?? count))
-            : [];
-        const completion = completions.find((event) => event.playerId === id) || completions[0];
-        previousBingoCounts = nextCounts;
-        previousBingoCode = visibleState.code;
-        previousRulesKey = rulesKey;
+        const nextBingo = getBingoBaseline(visibleState);
+        const completion = findNewBingo(previousBingo, nextBingo, visibleState, id);
+        previousBingo = nextBingo;
+        const pending = pendingBingoRef.current;
+        if (pending && !(nextBingo.counts[pending.playerId] >= pending.count)) pendingBingoRef.current = null;
         if (completion) {
           const team = visibleState.teams?.mode === 'shared' && TEAM_INFO[completion.player.team];
           const name = team
-            ? ` for ${team.name}`
+            ? ` for ${getTeamName(visibleState.teamNames, completion.player.team)}`
             : completion.playerId === id
               ? ''
               : ` for ${formatPlayerName(completion.player)}`;
-          bingoBannerIdRef.current += 1;
-          setBingoBanner({
-            id: bingoBannerIdRef.current,
+          const celebration = {
+            playerId: completion.playerId,
+            count: completion.count,
             message: `🎉 BINGO${name}!${completion.count > 1 ? ` (${completion.count} lines!)` : ''}`,
-          });
-          playBingoSound();
-          clearTimeout(bingoBannerTimeoutRef.current);
-          bingoBannerTimeoutRef.current = setTimeout(() => setBingoBanner(null), 4000);
+          };
+          // A locked or backgrounded phone would let the banner expire unseen.
+          if (document.visibilityState === 'hidden') pendingBingoRef.current = celebration;
+          else celebrateBingo(celebration.message);
         }
         setGameState({ ...visibleState });
         setMyId(id);
@@ -841,6 +849,7 @@ function App() {
           setHostPromotion({ byName: evt.byName, byAvatar: evt.byAvatar });
         } else if (evt.type === 'gameReset') {
           catchUpTracker.reset();
+          pendingBingoRef.current = null;
           setCatchUp(null);
           setMissedCall(null);
           showToast('The host reset the game — new boards have been dealt.');
@@ -896,6 +905,8 @@ function App() {
           setConnectionStatus('connected');
         } else if (evt.type === 'kicked') {
           clientRef.current = null;
+          setJoinApprovalPending(false);
+          setDeleteGameConfirmOpen(false);
           setScreen('landing');
           setGameState(null);
           setMyId(null);
@@ -933,11 +944,12 @@ function App() {
     const requestId = ++loadingRequestRef.current;
     setError('');
     setAdvancedGameplay(false);
-    setLoadingMessage('Creating game...');
+    setLoadingMessage('Checking host verification...');
     setBusy(true);
     try {
       await hostVerification.verifyHost();
       if (loadingRequestRef.current !== requestId) return;
+      setLoadingMessage('Creating game...');
       const client = await makeClient(requestId);
       await client.hostGame(
         name,
@@ -969,6 +981,19 @@ function App() {
     }
   }
 
+  // If the server asks a new player to verify, show the CAPTCHA and retry the join once.
+  async function joinWithVerification(requestId, join) {
+    try {
+      return await join();
+    } catch (error) {
+      if (error.status !== 428 || loadingRequestRef.current !== requestId) throw error;
+      discardClient();
+      await hostVerification.verifyHost(undefined, { purpose: 'join' });
+      if (loadingRequestRef.current !== requestId) throw error;
+      return join();
+    }
+  }
+
   async function handleJoin(name, code, hostRecoveryPassword) {
     setError('');
     setAdvancedGameplay(false);
@@ -982,8 +1007,10 @@ function App() {
     setLoadingMessage('Joining game...');
     setBusy(true);
     try {
-      const client = await makeClient(requestId);
-      const result = await client.joinGame(code, name, hostRecoveryPassword);
+      const result = await joinWithVerification(requestId, async () => {
+        const client = await makeClient(requestId);
+        return client.joinGame(code, name, hostRecoveryPassword);
+      });
       if (loadingRequestRef.current !== requestId) return;
       if (result.needsChoice) {
         setJoinChoice({ name: result.name, options: result.options, allowNew: result.allowNew });
@@ -1097,11 +1124,13 @@ function App() {
     try {
       const saved = getSavedSession();
       const previousSnapshot = saved ? getSavedSnapshot(saved.code) : null;
-      const client = await makeClient(
-        requestId,
-        previousSnapshot ? { state: previousSnapshot.state, playerId: saved.myId } : null,
-      );
-      await client.rejoinGame();
+      await joinWithVerification(requestId, async () => {
+        const client = await makeClient(
+          requestId,
+          previousSnapshot ? { state: previousSnapshot.state, playerId: saved.myId } : null,
+        );
+        await client.rejoinGame();
+      });
       if (loadingRequestRef.current !== requestId) return;
       blurActiveTextField();
       setScreen('game');
@@ -1205,7 +1234,8 @@ function App() {
   function handleConfirmTropeClaim(index, sceneContext) {
     setTropeInfo(null);
     if (index == null) return;
-    dispatchWithPendingStatus(() => clientRef.current.claim(index, sceneContext));
+    const tap = { kind: 'claim', code: gameState.code, text: gameState.players[myId].board[index] };
+    dispatchWithPendingStatus(() => sendTap(tap, () => clientRef.current.claim(index, sceneContext)));
   }
 
   function handleAcceptedTropeInfo(text) {
@@ -1352,9 +1382,17 @@ function App() {
   }
 
   function handleToggleCall(text) {
-    clientRef.current.toggleCall(text);
+    const pending = sendingTaps.findLast((tap) => tap.kind === 'call' && tap.code === gameState.code);
+    const current = pending ? pending.next : gameState.calls?.[myId];
+    const tap = { kind: 'call', code: gameState.code, text, next: current === text ? undefined : text };
+    sendTap(tap, () => clientRef.current.toggleCall(text));
     setTropeAdvancedActions(null);
     setTropeInfo(null);
+  }
+
+  function handleVote(...vote) {
+    const { claimId } = gameState.pendingClaim;
+    sendTap({ kind: 'vote', code: gameState.code, claimId }, () => clientRef.current.vote(claimId, ...vote));
   }
 
   function handleAdvancedSwap(text) {
@@ -1447,6 +1485,28 @@ function App() {
     setMissedCall(null);
   }
 
+  async function handleConfirmDeleteGame() {
+    setDeleteGameConfirmOpen(false);
+    const client = clientRef.current;
+    try {
+      await client?.deleteGame();
+    } catch (failure) {
+      showToast(failure.message || 'Could not delete the game.');
+      return;
+    }
+    // The player may have moved to another game while this one was being deleted.
+    if (clientRef.current !== client) return;
+    // Already destroyed; there is no seat left to leave.
+    clientRef.current = null;
+    handleLeaveGame();
+  }
+
+  function handleHostedGameDeleted(code) {
+    if (getSavedSession()?.code !== code) return;
+    clearSavedSession();
+    setSavedSession(null);
+  }
+
   function handleDropMissedCall() {
     if (gameStateRef.current?.calls?.[myIdRef.current] === missedCall?.text) {
       clientRef.current?.toggleCall(missedCall.text);
@@ -1499,12 +1559,13 @@ function App() {
             account={account}
             onPrepareGame={prepareGame}
             onResumeHostGame={handleResumeHostedGame}
+            onHostGameDeleted={handleHostedGameDeleted}
             onHost={handleHost}
             onJoin={handleJoin}
             error={error}
             onDismissError={() => setError('')}
             busy={busy}
-            loadingMessage={loadingMessage}
+            loadingMessage={hostVerification.challenge ? '' : loadingMessage}
             onCancelLoading={handleCancelLoading}
             savedSession={savedSessionStatus === 'active' ? savedSession : null}
             onRejoin={handleRejoin}
@@ -1525,7 +1586,11 @@ function App() {
         {helpModalOpen && <HelpModal onClose={() => setHelpModalOpen(false)} />}
         {renderReportProblemModal()}
         {hostVerification.challenge && (
-          <HostCaptchaModal onSubmit={hostVerification.submit} onClose={hostVerification.cancel} />
+          <HostCaptchaModal
+            joining={hostVerification.challenge.purpose === 'join'}
+            onSubmit={hostVerification.submit}
+            onClose={hostVerification.cancel}
+          />
         )}
       </>
     );
@@ -1534,11 +1599,15 @@ function App() {
   const me = gameState.players[myId];
   if (!me) return null;
   const playerStatsTarget = players.find((player) => player.id === playerStatsTargetId) || null;
-  const calledText = gameState.calls?.[myId];
+  const gameTaps = sendingTaps.filter((tap) => tap.code === gameState.code);
+  const pendingCall = gameTaps.findLast((tap) => tap.kind === 'call');
+  const calledText = pendingCall ? pendingCall.next : gameState.calls?.[myId];
   const calledIndexes = calledText ? [me.board.indexOf(calledText)].filter((index) => index !== -1) : [];
+  const sendingTexts = new Set(gameTaps.map((tap) => tap.text).filter(Boolean));
+  const sendingIndexes = me.board.flatMap((text, index) => (sendingTexts.has(text) ? [index] : []));
   const callersByText = Object.create(null);
   for (const player of players) {
-    const text = gameState.calls?.[player.id];
+    const text = player.id === myId ? calledText : gameState.calls?.[player.id];
     if (!text) continue;
     callersByText[text] ||= [];
     callersByText[text].push(player);
@@ -1555,7 +1624,7 @@ function App() {
   const bingoCounts = Object.fromEntries(
     players.map((p) => [p.id, getCompletedLines(p.marked, gameState.winPatterns).length]),
   );
-  const teamStandings = getTeamStandings(players, gameState.teams, bingoCounts);
+  const teamStandings = getTeamStandings(players, gameState.teams, bingoCounts, gameState.teamNames);
   const hostIds = gameState.hostIds?.length ? gameState.hostIds : [gameState.seatOrder[0]];
   const isHost = hostIds.includes(myId);
   const genreLabels = gameState.genres.map((id) => GENRES.find((g) => g.id === id)?.label || id).join(', ');
@@ -1682,6 +1751,7 @@ function App() {
                 onResetGame={handleResetGame}
                 onEditRules={() => setRulesModalOpen(true)}
                 onEndGame={() => setEndGameConfirmOpen(true)}
+                onDeleteGame={() => setDeleteGameConfirmOpen(true)}
                 onResumeGame={handleResumeGame}
                 onConfigureSession={() => setSessionLifetimeModalOpen(true)}
                 onSetHostRecoveryPassword={
@@ -1741,6 +1811,8 @@ function App() {
                 teams={gameState.teams}
                 teamStandings={teamStandings}
                 onSetTeam={(playerId, team) => clientRef.current.setTeam(playerId, team)}
+                teamNames={gameState.teamNames}
+                onRenameTeam={(team, name) => clientRef.current.renameTeam(team, name)}
               />
             )}
             <div className="board-wrap" data-tutorial="board">
@@ -1771,6 +1843,7 @@ function App() {
                 wagered={me.wagered}
                 marked={me.marked}
                 calledIndexes={calledIndexes}
+                sendingIndexes={sendingIndexes}
                 callersByText={callersByText}
                 successfulCallersByText={successfulCallersByText}
                 listView={accessibility.listView}
@@ -1796,8 +1869,9 @@ function App() {
         }
         myId={myId}
         players={players}
-        onAgree={() => clientRef.current.vote(gameState.pendingClaim.claimId, true)}
-        onDisagree={(rationale) => clientRef.current.vote(gameState.pendingClaim.claimId, false, rationale)}
+        sending={gameTaps.some((tap) => tap.kind === 'vote' && tap.claimId === gameState.pendingClaim?.claimId)}
+        onAgree={() => handleVote(true)}
+        onDisagree={(rationale) => handleVote(false, rationale)}
         onCancel={() => clientRef.current.cancelClaim(gameState.pendingClaim.claimId)}
         onClose={() => setDismissedClaimId(gameState.pendingClaim.claimId)}
         onBrowseQueue={() => setAllTropesModalOpen(true)}
@@ -2074,8 +2148,6 @@ function App() {
           movie={gameState.movie}
           isHost={isHost}
           teamStandings={teamStandings}
-          board={me.board}
-          marked={me.marked}
           onPlayAgain={
             isHost
               ? () => {
@@ -2190,6 +2262,16 @@ function App() {
         />
       )}
 
+      {deleteGameConfirmOpen && isHost && (
+        <ConfirmModal
+          title="Delete this game?"
+          message={`This permanently removes game ${gameState.code} for everyone and sends them to the home screen. It can't be undone. To show the recap instead, use End Game.`}
+          confirmLabel="🗑️ Delete Game"
+          onConfirm={handleConfirmDeleteGame}
+          onCancel={() => setDeleteGameConfirmOpen(false)}
+        />
+      )}
+
       {accessibilityOpen && (
         <AccessibilityModal
           value={accessibility}
@@ -2240,7 +2322,7 @@ function App() {
       {tropeAdvancedActions && !gameState.acceptedTropes.includes(tropeAdvancedActions.text) && (
         <TropeAdvancedActionsModal
           text={tropeAdvancedActions.text}
-          called={gameState.calls?.[myId] === tropeAdvancedActions.text}
+          called={calledText === tropeAdvancedActions.text}
           onToggleCall={() => handleToggleCall(tropeAdvancedActions.text)}
           onSwap={() => handleAdvancedSwap(tropeAdvancedActions.text)}
           onClose={() => setTropeAdvancedActions(null)}

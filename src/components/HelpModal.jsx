@@ -10,12 +10,11 @@ export default function HelpModal({ onClose }) {
           <summary>Getting Started</summary>
           <h4>📖 Guided tutorial</h4>
           <p className="hint">
-            A guided overlay starts when you enter a game, with different tips for hosts and players. It covers your
-            board, viewing other players' boards, optional wagers, readiness, sound notifications, voting, and catch-up
-            notices. It also points out problem reporting and shared team boards. The optional advanced branch includes
-            Call it next, win patterns and teams, host difficulty/reset controls, and light/dark mode. Pause it with the
-            close button or Escape, or choose Skip tutorial on this device to turn automatic guidance off. Menu's Start
-            tutorial turns it back on. Guidance pauses for votes, modals, menus, and celebrations.
+            Short tips start when you enter a game, with different ones for hosts and players. They cover the basics:
+            sound, your board, wagers or voting, and where to find more. Explore advanced options adds host or player
+            tools and Call it next. Pause it with the close button or Escape, or choose Skip tutorial on this device to
+            turn automatic guidance off. Menu's Start tutorial turns it back on. Guidance pauses for votes, modals,
+            menus, and celebrations.
           </p>
           <h4>🎯 Objective</h4>
           <p className="hint">
@@ -23,7 +22,8 @@ export default function HelpModal({ onClose }) {
             approval; accepted tropes mark matching spaces on every board. Lines (five in a row, column, or diagonal)
             are the default win pattern. Hosts can also choose four corners, X (both diagonals), or blackout (every
             space), in any combination. Each completed pattern counts as one bingo and is detected automatically —
-            you'll get a celebration banner, a sound if enabled, and a highlight around the winning pattern.
+            you'll get a celebration banner, a sound if enabled, and a highlight around the winning pattern. If a bingo
+            happens while the app is hidden or your screen is off, the celebration shows when you return.
           </p>
 
           <h4>🎬 Hosting &amp; Joining</h4>
@@ -44,21 +44,28 @@ export default function HelpModal({ onClose }) {
             hosting. Your selected genres remain unchanged.
           </p>
           <p className="hint">
-            Optionally use Host Account → Email me a sign-in link to sign up or sign in. Verified account hosts create
-            games without a separate recovery password. Your games lists that account's unexpired hosted watches; choose
-            Resume to restore the original host seat, board, and progress on a signed-in device. Existing guest games
-            keep their password/session recovery method and are not automatically added to the account. If email
-            delivery is unavailable, you can still host as a guest with or without an optional password.
+            Optionally use Host Account → Email me a sign-in link or code to sign up or sign in. Click the link or enter
+            the six-digit Email sign-in code and choose Sign in with code. In an installed Home Screen app on iPhone or
+            Android, return to the app and enter the code there; an email link may open a separate browser instead. Use
+            the same email address, even after reopening the app. The link and code are one-time alternatives; use the
+            latest email, and request another if it expires. Failed code checks keep your code for retry. Verified
+            account hosts create games without a separate recovery password. Your games lists that account's unexpired
+            hosted watches; choose Resume to restore the original host seat, board, and progress on a signed-in device.
+            Existing guest games keep their password/session recovery method and are not automatically added to the
+            account. If email delivery is unavailable, you can still host as a guest with or without an optional
+            password.
           </p>
           <h4>Quick host verification</h4>
           <p className="hint">
-            When enabled, human verification is required before creating a game or requesting an email sign-in link. A
-            valid verified session skips another challenge for up to 12 hours; refreshing or creating another game does
-            not restart that expiry. Open your email link in the same browser and profile to reuse verification. Signing
-            out, using a new session or device, or an expired verification can require a new challenge. Joining,
-            reconnecting, and recovering an existing game do not require this challenge. If verification fails or
-            expires, use Retry; Cancel returns to setup without creating a game or sending a link. Check your connection
-            or content blocker if the widget cannot load.
+            When enabled, human verification is required before creating a game or requesting an email sign-in link or
+            code. A valid verified session skips another challenge for up to 12 hours; refreshing or creating another
+            game does not restart that expiry. Open your email link in the same browser and profile to reuse
+            verification. Signing out, using a new session or device, or an expired verification can require a new
+            challenge. Reconnecting and recovering an existing game do not require this challenge, and neither does
+            joining unless the maintainer has turned on player verification; then new players verify once when they
+            join. If verification fails or expires, use Retry; Cancel returns to setup without creating a game or
+            sending a link. Check your connection or content blocker if the widget cannot load. Entering an already
+            emailed code does not require another challenge or send another email.
           </p>
           <p className="hint">
             The original guest host can set a unique recovery password of 2 to 128 characters in Advanced Options → Host
@@ -113,6 +120,10 @@ export default function HelpModal({ onClose }) {
         <details className="help-section">
           <summary>Claiming Tropes &amp; Voting</summary>
           <h4>👆 Tapping a space (once the game has started)</h4>
+          <p className="hint">
+            Calls, claims, and votes show they are sending right away. If one does not save, it is undone and you are
+            told.
+          </p>
           <ul className="help-list">
             <li>
               Tapping a space shows its title, a labeled definition, and a separate example, then lets you{' '}
@@ -183,11 +194,11 @@ export default function HelpModal({ onClose }) {
           <h4>Catch-up after reconnecting or missing a vote</h4>
           <p className="hint">
             If activity occurred while you were disconnected, While you were away appears when you reconnect. You also
-            get a catch-up notice if a vote finishes without your vote, even if you stayed connected. Open View catch-up
-            to see completed votes and outcomes, recent activity after reconnecting, and changes to your board. Your
-            board updates automatically. The notice does not open a modal or interrupt an active vote; Dismiss catch-up
-            clears it, and already reported events are not repeated. Only retained recent history is available after a
-            long absence.
+            get a catch-up notice if a vote finishes without your vote, even if you stayed connected. It shows the first
+            three updates, covering changes to your board, completed votes and outcomes, and recent activity after
+            reconnecting; tap View more to see the rest. Your board updates automatically. The notice does not open a
+            modal or interrupt an active vote; Dismiss catch-up clears it, and already reported events are not repeated.
+            Only retained recent history is available after a long absence.
           </p>
           <h4>👎 Vote Reasons</h4>
           <p className="hint">
@@ -203,9 +214,10 @@ export default function HelpModal({ onClose }) {
           <p className="hint">
             The menu begins in Simple Options mode. Open Advanced Options when you want access to tools such as all
             tropes, wager management, activity history, board swapping, and session lifetime. Those tools are grouped
-            into Explore &amp; Stats, My Tools, and Host Settings so only one group is open at a time. Dark mode starts
-            on every app load. Advanced Options → My Tools → Light mode overrides it for the current app session only;
-            saved preferences are ignored and reloading returns to dark mode.
+            into Explore &amp; Stats, My Tools, and Host Settings so only one group is open at a time. Choose Hide
+            Advanced Options to collapse those tools again. Dark mode starts on every app load. Advanced Options → My
+            Tools → Light mode overrides it for the current app session only; saved preferences are ignored and
+            reloading returns to dark mode.
           </p>
 
           <h4>🎯 Managing wagers mid-game</h4>
@@ -296,10 +308,7 @@ export default function HelpModal({ onClose }) {
             Highlights also show successful callers, multi-line bingo moments, and the latest ten debated outcomes,
             including scene context and anonymous reason totals. Ending or resetting clears waiting proposals.
           </p>
-          <p className="hint">
-            "Share recap" creates an image of the standings and your board. Hosts can choose "Play another" to open the
-            Reset Game options for the next watch.
-          </p>
+          <p className="hint">Hosts can choose "Play another" to open the Reset Game options for the next watch.</p>
         </details>
 
         <details className="help-section">
@@ -385,10 +394,11 @@ export default function HelpModal({ onClose }) {
               Setup and Reset Game). Choose any mix of lines, four corners, X, and blackout; each completed pattern is a
               bingo. Choose 2 to 5 teams. Shared team board gives teammates the same board and wager picks, with each
               team bingo counted once. Own boards, team total keeps personal boards and wagers and adds up teammates'
-              bingos. Everyone still votes individually. With Random &amp; balanced assignment, players can switch teams
-              in the lobby; the host can move anyone. With Host assigns, only hosts choose teams. After the game starts,
-              rule changes need a player vote; switching to shared boards or changing their team count deals fresh team
-              boards, keeps accepted tropes marked, and releases wagers.
+              bingos. Everyone still votes individually. Random &amp; balanced shuffles players into even teams; with
+              Host assigns, the host picks. Only hosts can change a player's team. The host can rename any team, and
+              players can rename their own with ✏️ in the team list. After the game starts, rule changes need a player
+              vote; switching to shared boards or changing their team count deals fresh team boards, keeps accepted
+              tropes marked, and releases wagers.
             </li>
             <li>
               <strong>Start Game</strong> — locks in wagers and begins play.
@@ -401,6 +411,11 @@ export default function HelpModal({ onClose }) {
             </li>
             <li>
               <strong>Reset Game</strong> — deals fresh boards, lets you re-pick genres/settings.
+            </li>
+            <li>
+              <strong>Delete Game</strong> — in Advanced Options → Host Settings. After you confirm, the game is
+              permanently removed and everyone returns to the home screen. It can't be undone. Signed-in owners can also
+              delete from Host Account → Your games. Leave Game and End Game do not delete a game.
             </li>
             <li>
               <strong>Session Lifetime</strong> — in Advanced Options → Host Settings, choose 1 hour, 12 hours (the
@@ -465,16 +480,16 @@ export default function HelpModal({ onClose }) {
           <p className="hint">
             Claims, votes, calls, and player tools continue if every host disconnects. Host-only controls and approval
             of new mid-game players still require a host. The app tries to reconnect automatically while preserving your
-            board. Check your network first. If you choose Cancel reconnect, use Reconnect to retry; pausing does not
-            erase progress. Disconnected seats retain a short presence grace period. If you get disconnected (including
-            the host), reopening the app offers a "Reconnect" option to resume your same board and progress from its
-            saved player seat. If the game has disconnected seats, the join flow offers them as reclaim options; only
-            the matching authenticated identity can reclaim a seat, restoring its board, marks, and wagers. Otherwise
-            choose to join as a new player, which still needs host approval after play starts. The home-page option
-            appears only while the server confirms the saved game and seat are active; it disappears after expiry or
-            game end. Reconnect is unavailable after deliberately leaving a game. If you change devices as a guest, join
-            as a new player and ask the host to restore your old board; original hosts can recover with their recovery
-            password.
+            board. A red banner appears only if the drop lasts a few seconds. Check your network first. Before the game
+            starts, you can also choose Cancel reconnect and later use Reconnect to retry; pausing does not erase
+            progress. Disconnected seats retain a short presence grace period. If you get disconnected (including the
+            host), reopening the app offers a "Reconnect" option to resume your same board and progress from its saved
+            player seat. If the game has disconnected seats, the join flow offers them as reclaim options; only the
+            matching authenticated identity can reclaim a seat, restoring its board, marks, and wagers. Otherwise choose
+            to join as a new player, which still needs host approval after play starts. The home-page option appears
+            only while the server confirms the saved game and seat are active; it disappears after expiry or game end.
+            Reconnect is unavailable after deliberately leaving a game. If you change devices as a guest, join as a new
+            player and ask the host to restore your old board; original hosts can recover with their recovery password.
           </p>
         </details>
 

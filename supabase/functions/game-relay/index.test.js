@@ -121,6 +121,10 @@ function roomFixture({ host = false, status = 'active', expires = false, insertE
         inserts.push({ table, values });
         return { data: null, error: insertErrors[table] || null };
       },
+      async upsert(values) {
+        inserts.push({ table, values });
+        return { data: null, error: insertErrors[table] || null };
+      },
       delete() {
         updating = true;
         deletions.push({ table, filters });
@@ -181,6 +185,42 @@ describe('game-relay deployed entrypoint', () => {
     const { receipt } = await verification.json();
     expect((await handler(request({ ...body, hostCaptchaReceipt: receipt }))).status).toBe(200);
     expect(provider).toHaveBeenCalledOnce();
+  });
+
+  it('records a sign-in email approval only after verification, and challenges new players only when enabled', async () => {
+    const { inserts } = roomFixture();
+    service.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'new-player', role: 'authenticated', session_id: 'session-2' } },
+      error: null,
+    });
+    service.auth.getUser.mockResolvedValue({ data: { user: { id: 'new-player', is_anonymous: true } }, error: null });
+    vi.spyOn(Deno.env, 'get').mockImplementation(
+      (name) =>
+        ({
+          HOST_CAPTCHA_ENABLED: 'true',
+          PLAYER_CAPTCHA_ENABLED: 'true',
+          TURNSTILE_SECRET_KEY: 'test-secret',
+          HOST_CAPTCHA_SIGNING_SECRET: 'test-signing-secret-with-at-least-32-characters',
+          TURNSTILE_ALLOWED_HOSTNAMES: 'localhost',
+        })[name],
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, action: 'host', hostname: 'localhost' }),
+    });
+    const join = { operation: 'join', code: 'ABCD', newSeat: true, name: 'New' };
+    const email = { operation: 'verify-host', email: 'host@example.com' };
+    expect((await handler(request(email))).status).toBe(200);
+    expect((await handler(request(join))).status).toBe(428);
+    expect(inserts).toEqual([]);
+
+    const verified = await handler(request({ ...email, captchaToken: 'challenge' }));
+    const { receipt } = await verified.json();
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].table).toBe('bingo_email_approvals');
+    expect(JSON.stringify(inserts[0].values)).not.toContain('host@example.com');
+    expect((await handler(request({ ...join, hostCaptchaReceipt: receipt }))).status).toBe(200);
+    expect(inserts[1].table).toBe('bingo_room_members');
   });
 
   it('lets an active non-host recommend permanent tropes privately without changing or broadcasting the game', async () => {
@@ -418,6 +458,26 @@ describe('game-relay deployed entrypoint', () => {
     expect((await handler(request({ operation: 'join', code: 'ABCD', newSeat: true }))).status).toBe(200);
   });
 
+  it('deletes a room for its host or account owner only, and tells late heartbeats it is gone', async () => {
+    const guest = roomFixture();
+    const refused = await handler(request({ operation: 'delete-game', code: 'ABCD', playerId: 'p2' }));
+    expect(refused.status).toBe(403);
+    expect(guest.deletions).toEqual([]);
+
+    const host = roomFixture({ host: true });
+    expect((await handler(request({ operation: 'delete-game', code: 'ABCD', playerId: 'p1' }))).status).toBe(200);
+    expect(host.deletions).toEqual([{ table: 'bingo_rooms', filters: { code: 'ABCD' } }]);
+    expect(host.send).toHaveBeenCalledWith({ event: 'msg', payload: { t: 'gameDeleted', sender: 'pserver' } });
+
+    const owner = roomFixture();
+    owner.room.host_account_user_id = 'verified-user';
+    expect((await handler(request({ operation: 'delete-game', code: 'ABCD' }))).status).toBe(200);
+
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: null, error: null }) };
+    service.from.mockReturnValue(query);
+    expect((await handler(request({ operation: 'heartbeat', code: 'ABCD', playerId: 'p2' }))).status).toBe(404);
+  });
+
   it('lists only account-owned unexpired rooms with bounded pagination', async () => {
     roomFixture();
     const rooms = Array.from({ length: 11 }, (_, index) => ({
@@ -623,7 +683,7 @@ describe('game-relay deployed entrypoint', () => {
       return { data: error ? { error } : { state: room.state, revision: 1 }, error: null };
     });
     const response = await handler(
-      request({ operation: 'recover-host', code: 'ABCD', password: 'test-password', name: 'Returning host' }),
+      request({ operation: 'join', code: 'ABCD', hostRecoveryPassword: 'test-password', name: 'Returning host' }),
     );
     expect(response.status).toBe(status);
     expect(service.rpc).toHaveBeenCalledWith('recover_bingo_host', {
@@ -665,9 +725,9 @@ describe('game-relay deployed entrypoint', () => {
     );
     const response = await handler(
       request({
-        operation: 'recover-host',
+        operation: 'join',
         code: 'ABCD',
-        password: failure === 'wrong-password' ? 'wrong-password' : 'test-password',
+        hostRecoveryPassword: failure === 'wrong-password' ? 'wrong-password' : 'test-password',
       }),
     );
     expect(response.status).toBe(status);

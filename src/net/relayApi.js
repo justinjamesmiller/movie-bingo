@@ -1,3 +1,5 @@
+import { getHostCaptchaReceipt } from '../utils/hostCaptchaReceipt.js';
+
 export class RelayApi {
   constructor(getSupabase) {
     this.getSupabase = getSupabase;
@@ -21,7 +23,7 @@ export class RelayApi {
   }
 
   async request(operation, values = {}, options = {}) {
-    const receipt = operation === 'create' ? getHostCaptchaReceipt() : null;
+    const receipt = operation === 'create' || operation === 'join' ? getHostCaptchaReceipt() : null;
     const { data, error } = await this.getSupabase().functions.invoke('game-relay', {
       body: { operation, ...(receipt && { hostCaptchaReceipt: receipt }), ...values },
       ...options,
@@ -49,4 +51,3 @@ async function getRelayErrorMessage(error) {
   }
   return error.message;
 }
-import { getHostCaptchaReceipt } from '../utils/hostCaptchaReceipt.js';

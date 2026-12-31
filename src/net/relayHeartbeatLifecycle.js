@@ -22,7 +22,18 @@ export class RelayHeartbeatLifecycle {
   async heartbeat() {
     const client = this.client;
     const code = client.code;
-    const result = await client._relayRequest('heartbeat', { code, playerId: client.myId });
+    let result;
+    const revision = client.state.serverRevision;
+    try {
+      result = await client._relayRequest('heartbeat', {
+        code,
+        playerId: client.myId,
+        ...(Number.isSafeInteger(revision) && { revision }),
+      });
+    } catch (error) {
+      if (error.status === 404 && client.code === code) client._handleGameDeleted();
+      throw error;
+    }
     if (
       !client._destroyed &&
       client.code === code &&

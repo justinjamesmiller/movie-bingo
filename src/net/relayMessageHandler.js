@@ -162,6 +162,9 @@ export class RelayMessageHandler {
           client.onEvent({ type: 'reaction', from: data.from, emoji: data.emoji });
         }
         break;
+      case 'gameDeleted':
+        if (data.sender === 'pserver') client._handleGameDeleted();
+        break;
       case 'gameReset':
         client.onEvent({ type: 'gameReset' });
         break;

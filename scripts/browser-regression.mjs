@@ -51,7 +51,8 @@ export function createClient() {
   return {
     auth: {
       getSession: () => rpc('session'), signInAnonymously: () => authOperation('sign-in'),
-      signInWithOtp: (values) => authOperation('account-sign-in', values), signOut: () => authOperation('sign-out'),
+      signInWithOtp: (values) => rpc('account-request', values),
+      verifyOtp: (values) => authOperation('account-verify', values), signOut: () => authOperation('sign-out'),
       onAuthStateChange(callback) { authListeners.add(callback); return { data: { subscription: { unsubscribe: () => authListeners.delete(callback) } } }; },
     },
     functions: { invoke: (name, { body }) => rpc('invoke', { name, body }) },
@@ -154,8 +155,13 @@ const server = await createServer({
             let result;
             if (body.operation === 'session') result = await client.auth.getSession();
             else if (body.operation === 'sign-in') result = await client.auth.signInAnonymously();
-            else if (body.operation === 'account-sign-in')
-              result = await client.auth.signInWithOtp({ email: body.email });
+            else if (body.operation === 'account-request')
+              result =
+                body.email === 'mail-offline@example.com'
+                  ? { data: {}, error: { message: 'Email delivery is unavailable.' } }
+                  : { data: { user: null, session: null }, error: null };
+            else if (body.operation === 'account-verify')
+              result = await client.auth.verifyOtp({ email: body.email, token: body.token, type: body.type });
             else if (body.operation === 'sign-out') result = await client.auth.signOut();
             else if (body.operation === 'view') {
               const entry = [...subscriptions.values()].find(
@@ -286,7 +292,9 @@ async function waitForGame(page) {
 }
 async function signInHost(page, email) {
   await page.getByLabel('Host account email').fill(email);
-  await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
+  await page.getByRole('button', { name: 'Email me a sign-in link or code' }).click();
+  await page.getByLabel('Email sign-in code').fill('123456');
+  await page.getByRole('button', { name: 'Sign in with code', exact: true }).click();
   await page.getByText(`Signed in as ${email}`, { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Host Game', exact: true }).waitFor();
 }
@@ -396,9 +404,30 @@ try {
   };
   const firstPlayer = pages[0];
   const secondPlayer = pages[1];
+  await check('email codes sign in inside desktop and mobile pages, with failed-code retry after reload', async () => {
+    for (const [index, page] of [firstPlayer, secondPlayer].entries()) {
+      const email = `code-host-${index}@example.com`;
+      await page.getByLabel('Host account email').fill(email);
+      await page.getByRole('button', { name: 'Email me a sign-in link or code' }).click();
+      await page.getByRole('status').filter({ hasText: 'an email has been sent' }).waitFor();
+      assert.equal(await page.getByText(`Signed in as ${email}`, { exact: true }).count(), 0);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByLabel('Host account email').fill(email);
+      await page.getByLabel('Email sign-in code').fill('000000');
+      await page.getByRole('button', { name: 'Sign in with code', exact: true }).click();
+      await page.getByRole('alert').filter({ hasText: 'Invalid or expired sign-in code.' }).waitFor();
+      assert.equal(await page.getByLabel('Email sign-in code').inputValue(), '000000');
+      await page.getByLabel('Email sign-in code').fill('123456');
+      await page.getByRole('button', { name: 'Sign in with code', exact: true }).click();
+      await page.getByText(`Signed in as ${email}`, { exact: true }).waitFor();
+      assert.equal(await page.getByLabel('Host recovery password (optional)').count(), 0);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await freshPage(page);
+    }
+  });
   await check('solo Submit accepts immediately', async () => {
     await firstPlayer.getByLabel('Host account email').fill('mail-offline@example.com');
-    await firstPlayer.getByRole('button', { name: 'Email me a sign-in link' }).click();
+    await firstPlayer.getByRole('button', { name: 'Email me a sign-in link or code' }).click();
     await firstPlayer.getByRole('alert').filter({ hasText: 'Email delivery is unavailable.' }).waitFor();
     await firstPlayer.getByLabel('Host recovery password (optional)').fill('fallback-password');
     await firstPlayer.getByPlaceholder('e.g. Ashley').fill('Solo regression');
@@ -886,7 +915,6 @@ try {
     for (const page of pages.slice(6)) {
       const panel = page.getByRole('region', { name: 'Game catch-up' });
       await panel.getByRole('heading', { name: 'You missed a vote', exact: true }).waitFor();
-      await panel.locator('summary').click();
       assert((await panel.innerText()).includes('you did not vote'));
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await panel.getByRole('button', { name: 'Dismiss catch-up' }).click();
@@ -1174,6 +1202,7 @@ try {
     for (const page of pages) {
       await waitForTool(page);
       assert((await page.locator('.modal').innerText()).includes('Browser 10'));
+      assert.equal(await page.getByRole('button', { name: /share recap/i }).count(), 0);
       await closeModal(page);
     }
     await menu(host, /Resume Game/);
@@ -1254,7 +1283,6 @@ try {
       await returning.context().setOffline(false);
       const panel = returning.getByRole('region', { name: 'Game catch-up' });
       await panel.getByRole('heading', { name: 'While you were away', exact: true }).waitFor();
-      await panel.locator('summary').click();
       assert((await panel.innerText()).includes('you did not vote'));
       assert((await panel.innerText()).includes(`New marks on your board: ${text}`));
       await returning.getByRole('button', { name: `Board space: ${text}, accepted`, exact: true }).waitFor();

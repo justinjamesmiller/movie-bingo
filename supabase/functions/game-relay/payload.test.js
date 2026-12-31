@@ -20,6 +20,11 @@ describe('bounded relay payload parsing', () => {
     ])
       expect(() => validateRelayPayload({ ...body, ...changed })).toThrow();
   });
+  it('accepts the known game revision on heartbeats', () => {
+    const body = { operation: 'heartbeat', code: 'ABCD', playerId: 'p1', revision: 4 };
+    expect(validateRelayPayload(body)).toEqual(body);
+    expect(() => validateRelayPayload({ ...body, revision: -1 })).toThrow();
+  });
   it('accepts reports without a game and rejects blank, oversized, or spoofed report fields', () => {
     const report = { operation: 'report-problem', text: 'x'.repeat(1500), details: 'x'.repeat(2000) };
     expect(validateRelayPayload(report)).toEqual(report);

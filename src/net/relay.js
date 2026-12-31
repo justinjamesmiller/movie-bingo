@@ -664,11 +664,11 @@ export class GameClient {
   }
 
   vote(claimId, agree, rationale) {
-    this._dispatch({ t: 'vote', claimId, agree, rationale });
+    return this._dispatch({ t: 'vote', claimId, agree, rationale });
   }
 
   toggleCall(text) {
-    this._dispatch({ t: 'toggleCall', text });
+    return this._dispatch({ t: 'toggleCall', text });
   }
 
   recordTropeView(text) {
@@ -732,6 +732,10 @@ export class GameClient {
 
   setTeam(targetId, team) {
     return this._dispatch({ t: 'setTeam', targetId, team });
+  }
+
+  renameTeam(team, name) {
+    return this._dispatch({ t: 'renameTeam', team, name });
   }
 
   // `genre`/`subgenre` here can be ANY genre/sub-genre in the whole registry,
@@ -857,10 +861,6 @@ export class GameClient {
     return this._dispatch({ t: 'addHost', targetId });
   }
 
-  transferHost(targetId) {
-    return this.addHost(targetId);
-  }
-
   resignHost() {
     return this._dispatch({ t: 'resignHost' });
   }
@@ -877,6 +877,28 @@ export class GameClient {
     if (this.code && this.myId) this._relayRequest('leave', { code: this.code, playerId: this.myId }).catch(() => {});
     GameClient.clearSavedSession();
     this.destroy();
+  }
+
+  async deleteGame() {
+    // The relay's notice can arrive before this request's own response.
+    this._deletingGame = true;
+    const code = this.code;
+    try {
+      await this._relayRequest('delete-game', { code, playerId: this.myId });
+    } catch (error) {
+      this._deletingGame = false;
+      throw error;
+    }
+    if (GameClient.getSavedSession()?.code === code) GameClient.clearSavedSession();
+    this.destroy();
+  }
+
+  _handleGameDeleted() {
+    if (this._destroyed || this._deletingGame) return;
+    GameClient.clearSavedSession();
+    this.destroy();
+    this.state = null;
+    this.onEvent({ type: 'kicked', reason: 'This game was deleted or is no longer available.' });
   }
 
   cancelReconnect() {
@@ -915,10 +937,6 @@ export class GameClient {
     return this.transportLifecycle.reconnect();
   }
 
-  async _performReconnect() {
-    return this.transportLifecycle.performReconnect();
-  }
-
   // Checks the subscription is genuinely still live and repairs it if not.
   _checkConnection() {
     return this.transportLifecycle.checkConnection();
@@ -947,10 +965,6 @@ export class GameClient {
 
   _dispatch(action) {
     return this.actionDispatcher.dispatch(action);
-  }
-
-  _dispatchConnected(action) {
-    return this.actionDispatcher.dispatchConnected(action);
   }
 
   _flushQueuedActions() {
@@ -993,10 +1007,6 @@ export class GameClient {
   // cancels the pending disconnect entirely.
   _onPeerLeft(peerId) {
     return this.presenceLifecycle.onPeerLeft(peerId);
-  }
-
-  _isPresent(peerId) {
-    return this.presenceLifecycle.isPresent(peerId);
   }
 
   // Any message from a peer proves they're still here, so cancel a pending
@@ -1157,10 +1167,6 @@ export class GameClient {
   // Generates a new game code, rotates the channel every connected client is
   // on (including this one), and broadcasts the migration -- shared by kick
   // and "deny + rotate code" so a leaked/compromised code stops working.
-  _rotateCode(activityText) {
-    return this.membershipLifecycle.rotateCode(activityText);
-  }
-
   _connectedCount() {
     return this.authority.connectedCount();
   }
@@ -1179,10 +1185,6 @@ export class GameClient {
 
   _completeBoardRecovery() {
     return this.claimLifecycle.completeBoardRecovery();
-  }
-
-  _applyReplacement(replacement, newText) {
-    return this.claimLifecycle.applyReplacement(replacement, newText);
   }
 }
 

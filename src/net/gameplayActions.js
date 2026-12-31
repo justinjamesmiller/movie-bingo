@@ -26,6 +26,7 @@ export const SERVER_GAMEPLAY_ACTIONS = new Set([
   'cancelBoardRecovery',
   'updateRules',
   'setTeam',
+  'renameTeam',
 ]);
 
 export const HOST_ONLY_ACTIONS = new Set([

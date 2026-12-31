@@ -4,9 +4,9 @@ const LIFETIME_MS = 12 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 const failure = (message, status) => Object.assign(new Error(message), { status });
 
-function settings() {
+function settings(flag = 'HOST_CAPTCHA_ENABLED') {
   const env = globalThis.Deno?.env;
-  if (env?.get('HOST_CAPTCHA_ENABLED') !== 'true') return null;
+  if (env?.get(flag) !== 'true') return null;
   const secret = env.get('TURNSTILE_SECRET_KEY');
   const signingSecret = env.get('HOST_CAPTCHA_SIGNING_SECRET');
   const hostnames = (env.get('TURNSTILE_ALLOWED_HOSTNAMES') || '')
@@ -14,7 +14,7 @@ function settings() {
     .map((host) => host.trim())
     .filter(Boolean);
   if (!secret || !signingSecret || signingSecret.length < 32 || !hostnames.length) {
-    throw failure('Host verification is not configured. Please contact the maintainer.', 503);
+    throw failure('Human verification is not configured. Please contact the maintainer.', 503);
   }
   return { secret, signingSecret, hostnames };
 }
@@ -99,8 +99,23 @@ export async function requireHostCaptcha({ receipt, user, sessionId }) {
   }
 }
 
-export async function verifyHostCaptcha({ body, user, sessionId }) {
+/** Off unless PLAYER_CAPTCHA_ENABLED is "true". Verified host accounts are not challenged. */
+export async function requirePlayerCaptcha({ receipt, user, sessionId }) {
+  const config = settings('PLAYER_CAPTCHA_ENABLED');
+  if (!config || isVerifiedHostAccount(user)) return;
+  if (!(await readGrant(config, receipt, user, sessionId))) {
+    throw failure('Please verify that you are human before joining this game.', 428);
+  }
+}
+
+/** Key linking a verified request to the sign-in email hook, or null when host verification is off. */
+export async function signInEmailKey(email) {
   const config = settings();
+  return config ? emailTag(config, email) : null;
+}
+
+export async function verifyHostCaptcha({ body, user, sessionId }) {
+  const config = settings(body.purpose === 'join' ? 'PLAYER_CAPTCHA_ENABLED' : 'HOST_CAPTCHA_ENABLED');
   if (!config) return { required: false, receipt: null, expiresAt: null };
   if (!sessionId) throw failure('Could not verify your sign-in session. Please sign in again.', 401);
   let grant = await readGrant(config, body.receipt, user, sessionId);

@@ -30,7 +30,7 @@ function loadTurnstile() {
   return loading;
 }
 
-export default function HostCaptchaModal({ onSubmit, onClose }) {
+export default function HostCaptchaModal({ onSubmit, onClose, joining = false }) {
   const container = useRef(null);
   const submitRef = useRef(onSubmit);
   submitRef.current = onSubmit;
@@ -99,9 +99,11 @@ export default function HostCaptchaModal({ onSubmit, onClose }) {
   return (
     <ModalShell onClose={busy ? undefined : onClose}>
       <div className="modal-content">
-        <h3>Quick host verification</h3>
+        <h3>{joining ? 'Quick player verification' : 'Quick host verification'}</h3>
         <p className="hint">
-          Verify once to host games or request sign-in links for up to 12 hours. Players joining do not need this.
+          {joining
+            ? 'Verify once to join games on this device for up to 12 hours.'
+            : 'Verify once to host games or request sign-in links for up to 12 hours. Players joining do not need this.'}
         </p>
         <div ref={container} />
         {busy && <p role="status">Verifying...</p>}

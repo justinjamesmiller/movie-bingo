@@ -8,7 +8,11 @@ export class RelayActionDispatcher {
     const client = this.client;
     if (!client.state) return;
     if (client.channel?.state !== 'joined') {
-      client._queuedActions.push(action);
+      // Nothing visibly changes offline, so a repeated tap means "do it", not "undo it".
+      const repeatedCall =
+        action.t === 'toggleCall' &&
+        client._queuedActions.some((queued) => queued.t === action.t && queued.text === action.text);
+      if (!repeatedCall) client._queuedActions.push(action);
       client.onEvent({ type: 'actionQueued', actionType: action.t });
       return;
     }

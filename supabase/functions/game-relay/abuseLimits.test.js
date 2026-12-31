@@ -11,7 +11,6 @@ describe('relay abuse budget gate', () => {
     'leave',
     'claim-seat',
     'cancel-join',
-    'recover-host',
     'set-host-recovery-password',
   ])('checks %s with the authenticated identity', async (operation) => {
     const service = { rpc: vi.fn().mockResolvedValue({ data: { allowed: true }, error: null }) };

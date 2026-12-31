@@ -2,6 +2,12 @@
 verify_jwt = true
 entrypoint = "./functions/game-relay/index.js"
 
+[functions.send-auth-email]
+# Supabase Auth calls this hook without a user token; the function verifies the hook signature itself.
+verify_jwt = false
+entrypoint = "./functions/send-auth-email/index.js"
+static_files = ["./functions/send-auth-email/host-sign-in.html"]
+
 [functions.movie-lookup]
 verify_jwt = true
 entrypoint = "./functions/movie-lookup/index.js"
@@ -17,8 +23,8 @@ enable_confirmations = true
 
 [auth.email.template.confirmation]
 subject = "Your Movie Bingo sign-in link"
-content_path = "./supabase/templates/host-sign-in.html"
+content_path = "./supabase/functions/send-auth-email/host-sign-in.html"
 
 [auth.email.template.magic_link]
 subject = "Your Movie Bingo sign-in link"
-content_path = "./supabase/templates/host-sign-in.html"
+content_path = "./supabase/functions/send-auth-email/host-sign-in.html"

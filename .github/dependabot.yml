@@ -4,3 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # If CI fails on supabase-js or zod, update the matching npm: versions under supabase/functions too.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

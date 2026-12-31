@@ -27,17 +27,11 @@ describe('GuidedTutorial', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Turn sound on' }));
     expect(callbacks.onEnableSound).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    expect(screen.getByText(/Select a player’s name, then View Board/)).toHaveTextContent(
-      /live, read-only board.*dropdown or side arrows/,
-    );
-    expect(screen.getByText(/In Shared team board mode/)).toHaveTextContent(
-      /teammates share their board and wager picks; otherwise boards and wagers are personal/,
-    );
     fireEvent.click(screen.getByRole('button', { name: 'Browse a trope' }));
     expect(callbacks.onBrowse).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('heading', { name: 'Add a little friendly suspense' })).toBeInTheDocument();
-    expect(screen.getByText(/Expand About wagering beside the action/)).toHaveTextContent(/Pick up to five/);
+    expect(screen.getByText(/Optional: wager on up to five/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Explore optional wagers' }));
     expect(callbacks.onBrowse).toHaveBeenCalledTimes(2);
   });
@@ -61,69 +55,14 @@ describe('GuidedTutorial', () => {
     expect(screen.queryByRole('button', { name: 'Turn sound on' })).toBeNull();
     for (let index = 0; index < 4; index++) fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('heading', { name: 'Start when everyone is ready' })).toBeInTheDocument();
-    expect(screen.getByText(/choose I'm ready in Players/)).toHaveTextContent(
-      /start without waiting for everyone to be ready/,
-    );
+    expect(screen.getByText(/Wagers lock then/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText(/Tap \? anytime for full help/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Toggle light/dark mode' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Explore advanced options' }));
     expect(screen.getByRole('heading', { name: 'Optional host controls' })).toBeInTheDocument();
-    expect(
-      screen.getByText(/Only the original guest host can set or replace the recovery password/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Game difficulty is the only pool-size selector/)).toHaveTextContent(
-      /also available during host setup; boards stay 5x5/,
-    );
     fireEvent.click(screen.getByRole('button', { name: 'Open advanced tools' }));
     expect(callbacks.onAdvanced).toHaveBeenCalledTimes(1);
-  });
-
-  it('explains how to reclaim a disconnected seat or join as new', () => {
-    render(<GuidedTutorial {...props()} />);
-    for (let index = 0; index < 3; index++) fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    expect(screen.getByRole('heading', { name: 'Ready for movie night' })).toBeInTheDocument();
-    expect(screen.getByText(/choose I'm ready in Players, or Not ready/)).toHaveTextContent(
-      /Wager or board changes clear readiness.*host can start without waiting/,
-    );
-    expect(screen.getByText(/reclaim your own to restore its board, marks, and wagers/)).toBeInTheDocument();
-    expect(screen.getByText(/New seats need host approval after play starts/)).toBeInTheDocument();
-  });
-
-  it('lists current menu groups in the optional advanced branch', () => {
-    render(<GuidedTutorial {...props()} />);
-    for (let index = 0; index < 4; index++) fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Explore advanced options' }));
-
-    expect(
-      screen.getByText(
-        /Explore & Stats includes the trope pool, accepted tropes, claim queue, game stats, and marathon history/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /My Tools includes Accessibility, wager management, custom tropes, board swapping, and Board Focus/,
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it.each([true, false])('describes the visible awards and how to see the full list (host: %s)', (isHost) => {
-    render(<GuidedTutorial {...props({ isHost })} />);
-    while (screen.queryByRole('button', { name: 'Next', exact: true })) {
-      fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
-    }
-
-    expect(screen.getByText(/latest currently-held badge and latest superlative/)).toHaveTextContent(
-      /open either to see all current awards/,
-    );
-    expect(screen.getByText(/Use the bug button beside sound and help/)).toHaveTextContent(
-      /even before joining.*Details included.*Discord.*failed delivery keeps your text for retry/,
-    );
-    if (isHost) {
-      expect(screen.getByText(/Quick host verification protects new games and email-link requests/)).toHaveTextContent(
-        /up to 12 hours per verified session, not ordinary joining or reconnecting/,
-      );
-    }
-    expect(screen.queryByText(/several shared badges and multiple superlatives/)).toBeNull();
   });
 
   it('allows skipping, pausing with Escape, and finishing', () => {
@@ -150,53 +89,20 @@ describe('GuidedTutorial', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Explore advanced options' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
     expect(screen.getByRole('heading', { name: 'Call the next moment' })).toBeInTheDocument();
-    expect(screen.getByText(/Advanced actions, then Call it next/)).toBeInTheDocument();
+    expect(screen.getByText(/Advanced actions → Call it next/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open a trope' }));
     expect(callbacks.onBrowse).toHaveBeenCalledTimes(1);
   });
 
-  it('explains where hosts can set or replace a recovery password', () => {
-    render(<GuidedTutorial {...props({ isHost: true })} />);
-    while (!screen.queryByRole('heading', { name: 'Your host essentials' })) {
-      fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
-    }
-    expect(screen.getByText(/set a recovery password during host setup/)).toBeInTheDocument();
-    expect(screen.getByText(/Account hosts instead sign in through Host Account/)).toHaveTextContent(
-      /Your games → Resume to recover their own unexpired games/,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Explore advanced options' }));
-    expect(screen.getByRole('heading', { name: 'Optional host controls' })).toBeInTheDocument();
-    expect(screen.getByText(/Only the original guest host can set or replace the recovery password/)).toHaveTextContent(
-      /account hosts use account recovery instead/,
-    );
-  });
-
-  it('explains automatic proposer approval and solo acceptance during live play', () => {
+  it('covers claiming, voting, and catch-up during live play', () => {
     render(<GuidedTutorial {...props({ started: true })} />);
     while (!screen.queryByRole('heading', { name: 'Spot it, then claim it' }))
       fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
-    expect(screen.getByText(/Submitting counts as your approval; playing alone/)).toBeInTheDocument();
-    expect(screen.getByText(/The host selects win patterns/)).toHaveTextContent(
-      /four corners, X \(both diagonals\), or blackout.*Each completed pattern counts as a bingo/,
-    );
+    expect(screen.getByText(/Tap the trope and submit it/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
-    expect(screen.getByText(/The proposer already counts as an approval/)).toBeInTheDocument();
-    expect(screen.getByText(/Close vote hides the prompt; Restore vote reopens it while pending/)).toHaveTextContent(
-      /Closing does not pause the deadline/,
-    );
-    expect(screen.getByText(/Advanced options reveals queue controls, then disappears/)).toBeInTheDocument();
-  });
-
-  it.each([true, false])('teaches reconnect and missed-vote catch-up during play (host: %s)', (isHost) => {
-    render(<GuidedTutorial {...props({ isHost, started: true })} />);
-    while (!screen.queryByRole('heading', { name: 'Catch up without interrupting play' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
-    expect(screen.getByText(/While you were away appears after reconnecting/)).toHaveTextContent(
-      /vote finishes without your vote, even while connected/,
-    );
-    expect(screen.getByText(/Open View catch-up/)).toHaveTextContent(
-      /board updates automatically.*Dismiss catch-up.*Only retained recent history/,
-    );
+    expect(screen.getByText(/Agree or disagree when asked/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
+    expect(screen.getByText(/A catch-up appears\. Tap View more/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open a trope' })).toBeNull();
   });
 

@@ -24,6 +24,15 @@ function pendingClaim(overrides = {}) {
 }
 
 describe('ClaimModal', () => {
+  it('replaces the vote buttons with a sending notice until the server answers', () => {
+    const props = { pendingClaim: pendingClaim(), myId: 'p2', players, onAgree: vi.fn(), onDisagree: vi.fn() };
+    const { rerender } = render(<ClaimModal {...props} sending />);
+    expect(screen.getByRole('status')).toHaveTextContent('Sending your vote');
+    expect(screen.queryByRole('button', { name: /Agree/ })).toBeNull();
+    rerender(<ClaimModal {...props} />);
+    expect(screen.getByRole('button', { name: /Agree/ })).toBeInTheDocument();
+  });
+
   it('explains that a lobby board swap resets readiness', () => {
     render(
       <ClaimModal

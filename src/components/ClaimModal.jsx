@@ -17,6 +17,7 @@ export default function ClaimModal({
   onBrowseQueue,
   onShowQueue,
   started = true,
+  sending = false,
 }) {
   const [choosingRationale, setChoosingRationale] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -161,8 +162,14 @@ export default function ClaimModal({
             </strong>
           </p>
         )}
+        {!isClaimant && !hasVoted && sending && (
+          <p className="hint vote-sending" role="status">
+            <span className="loading-spinner" aria-hidden="true" /> Sending your vote…
+          </p>
+        )}
         {!isClaimant &&
           !hasVoted &&
+          !sending &&
           (choosingRationale ? (
             <div className="vote-rationale-picker">
               <p className="hint">

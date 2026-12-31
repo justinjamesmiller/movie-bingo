@@ -67,6 +67,42 @@ function makeTrackedClient() {
 }
 
 describe('GameClient', () => {
+  it('lets only a host delete the game and removes everyone else from it', async () => {
+    const host = makeTrackedClient();
+    const guest = makeTrackedClient();
+    try {
+      const code = await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      await guest.client.joinGame(code, 'Guest');
+      await flush();
+      await expect(guest.client.deleteGame()).rejects.toThrow('Only a host');
+      expect(guest.events.some((event) => event.type === 'kicked')).toBe(false);
+      await host.client.deleteGame();
+      await flush();
+      expect(guest.events).toContainEqual({
+        type: 'kicked',
+        reason: 'This game was deleted or is no longer available.',
+      });
+      expect(host.events.some((event) => event.type === 'kicked')).toBe(false);
+      await expect(makeTrackedClient().client.joinGame(code, 'Late')).rejects.toThrow();
+    } finally {
+      host.client.destroy();
+      guest.client.destroy();
+    }
+  });
+
+  it('stops reconnecting when the heartbeat reports that the game no longer exists', async () => {
+    const host = makeTrackedClient();
+    try {
+      await host.client.hostGame('Host', ['horror'], [], false, {}, 40);
+      vi.spyOn(host.client, '_relayRequest').mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }));
+      await expect(host.client._heartbeat()).rejects.toThrow('gone');
+      expect(host.events.filter((event) => event.type === 'kicked')).toHaveLength(1);
+      expect(host.client._destroyed).toBe(true);
+    } finally {
+      host.client.destroy();
+    }
+  });
+
   it('applies lobby rules immediately and puts mid-game rule changes to a vote', async () => {
     const host = makeTrackedClient();
     const guest = makeTrackedClient();
@@ -80,7 +116,25 @@ describe('GameClient', () => {
       await flush();
       expect(guest.state.teams).toMatchObject({ mode: 'combined' });
       expect(guest.state.players[host.myId].team).not.toBe(guest.state.players[guest.myId].team);
+      const guestTeam = host.state.players[guest.myId].team;
       await guest.client.setTeam(guest.myId, host.state.players[host.myId].team);
+      await flush();
+      expect(host.state.players[guest.myId].team).toBe(guestTeam);
+      await host.client.setTeam(guest.myId, host.state.players[host.myId].team);
+      await flush();
+
+      const hostTeam = host.state.players[host.myId].team;
+      const otherTeam = 1 - hostTeam;
+      await guest.client.renameTeam(hostTeam, '  Popcorn   Pals  ');
+      await flush();
+      expect(host.state.teamNames).toEqual({ [hostTeam]: 'Popcorn Pals' });
+      await guest.client.renameTeam(otherTeam, 'Not mine');
+      await flush();
+      expect(host.state.teamNames).toEqual({ [hostTeam]: 'Popcorn Pals' });
+      await host.client.renameTeam(otherTeam, 'Critics');
+      await host.client.renameTeam(hostTeam, '');
+      await flush();
+      expect(guest.state.teamNames).toEqual({ [otherTeam]: 'Critics' });
       await flush();
       expect(host.state.players[guest.myId].team).toBe(host.state.players[host.myId].team);
 
@@ -1521,10 +1575,14 @@ describe('GameClient', () => {
       const offline = players[3];
       offline.client.channel.simulateDrop();
       offline.client.changeName('Queued offline name');
+      const called = offline.state.players[offline.myId].board[0];
+      offline.client.toggleCall(called);
+      offline.client.toggleCall(called);
       expect(offline.events.some((event) => event.type === 'actionQueued')).toBe(true);
       offline.client.retryReconnect();
       await settle();
       expect(host.state.players[offline.myId].name).toBe('Queued offline name');
+      expect(host.state.calls[offline.myId]).toBe(called);
       for (const player of players.filter((entry) => !entry.client._destroyed))
         expect(player.state).toEqual(host.state);
       const denial = makeTrackedClient();
@@ -2270,7 +2328,7 @@ describe('GameClient', () => {
     host.client.claim(0);
     await flush();
     expect(host.state.acceptedCalls[text]).toHaveLength(1);
-    host.client._applyReplacement({ oldText: text, affectedIds: [host.myId] }, 'A fresh replacement');
+    host.client.claimLifecycle.applyReplacement({ oldText: text, affectedIds: [host.myId] }, 'A fresh replacement');
     expect(host.state.acceptedCalls[text]).toBeUndefined();
   });
 
@@ -2323,7 +2381,7 @@ describe('GameClient', () => {
     expect(host.state.callHistory[host.myId][1].status).toBe('scored');
     host.client.toggleCall(third);
     await flush();
-    host.client._applyReplacement({ oldText: third, affectedIds: [host.myId] }, 'Replacement trope');
+    host.client.claimLifecycle.applyReplacement({ oldText: third, affectedIds: [host.myId] }, 'Replacement trope');
     await host.client._send({ t: 'state', state: host.client.state });
     await flush();
     expect(guest.state.callHistory[host.myId][2]).toMatchObject({ text: third, status: 'replaced' });

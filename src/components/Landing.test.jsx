@@ -146,6 +146,8 @@ describe('Landing', () => {
     renderLanding({ onHost });
     fireEvent.change(screen.getByPlaceholderText('e.g. Ashley'), { target: { value: 'Ashley' } });
     expect(screen.queryByLabelText('Host recovery password (optional)')).toBeNull();
+    expect(screen.queryByText('Your host account recovers this game without a separate password.')).toBeNull();
+    expect(screen.queryByText(/When enabled, Quick host verification is required/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Host Game' }));
 
     expect(onHost).toHaveBeenCalledWith(

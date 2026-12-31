@@ -75,12 +75,15 @@ describe('HelpModal', () => {
 
   it('explains conditional host verification, receipt reuse, and CAPTCHA-free existing-game recovery', () => {
     render(<HelpModal onClose={vi.fn()} />);
+    expect(screen.getByText(/Optionally use Host Account/)).toHaveTextContent(
+      /account hosts create games without a separate recovery password.*Resume to restore the original host seat/,
+    );
     const instructions = screen.getByText(/When enabled, human verification is required/);
     expect(instructions).toHaveTextContent(/creating a game or requesting an email sign-in link/);
     expect(instructions).toHaveTextContent(/up to 12 hours.*does not restart that expiry/);
     expect(instructions).toHaveTextContent(/same browser and profile.*Signing out.*new challenge/);
     expect(instructions).toHaveTextContent(
-      /Joining, reconnecting, and recovering an existing game do not require this challenge/,
+      /Reconnecting and recovering an existing game do not require.*joining unless the maintainer has turned on player verification/,
     );
     expect(instructions).toHaveTextContent(/Retry.*Cancel returns to setup without creating a game or sending a link/);
   });

@@ -80,13 +80,26 @@ export function useHostAccount(verifyHost) {
     saveHostCaptchaReceipt(null);
   }, [client]);
 
+  const verifyCode = useCallback(
+    async (email, code) => {
+      if (!client) throw new Error('Sign-in is not available. Check the Supabase configuration.');
+      const address = email.trim();
+      const token = code.trim();
+      if (!address) throw new Error('Enter your email address.');
+      if (!/^\d{6}$/.test(token)) throw new Error('Enter the six-digit code from your email.');
+      const { data, error } = await client.auth.verifyOtp({ email: address, token, type: 'email' });
+      if (error) throw error;
+      if (!isVerifiedHostAccount(data?.session?.user)) {
+        throw new Error('Could not confirm your sign-in. Request a new email and try again.');
+      }
+    },
+    [client],
+  );
+
   const listGames = useCallback(
     async (cursor) => {
       if (!client) throw new Error('Sign-in is not available.');
-      const data = await new RelayApi(
-        () => client,
-        () => {},
-      ).request('list-host-games', cursor ? { cursor } : {});
+      const data = await new RelayApi(() => client).request('list-host-games', cursor ? { cursor } : {});
       const validCode = (code) => typeof code === 'string' && /^[A-HJ-NP-Z2-9]{4}$/.test(code);
       if (
         !Array.isArray(data?.games) ||
@@ -109,13 +122,23 @@ export function useHostAccount(verifyHost) {
     [client],
   );
 
+  const deleteGame = useCallback(
+    async (code) => {
+      if (!client) throw new Error('Sign-in is not available.');
+      await new RelayApi(() => client).request('delete-game', { code });
+    },
+    [client],
+  );
+
   return {
+    deleteGame,
     client,
     identity,
     user: isVerifiedHostAccount(identity) ? identity : null,
     loading,
     error,
     requestLink,
+    verifyCode,
     signOut,
     listGames,
   };

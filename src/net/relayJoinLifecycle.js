@@ -334,7 +334,9 @@ export class RelayJoinLifecycle {
       } catch (error) {
         if (error.status === 404 || error.status === 410) {
           clearSavedSession();
-          throw new Error(error.status === 410 ? 'That game has ended.' : 'No game was found with that code.');
+          throw new Error(error.status === 410 ? 'That game has ended.' : 'No game was found with that code.', {
+            cause: error,
+          });
         }
         if (!error.retryable || attempt >= 1) throw error;
         await new Promise((resolve) => setTimeout(resolve, 500));

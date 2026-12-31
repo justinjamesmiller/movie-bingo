@@ -37,6 +37,50 @@ describe('PlayersPanel', () => {
     expect(screen.getByText('Wagered: 3 / 5')).toBeInTheDocument();
   });
 
+  it.each([true, false])('offers team selection only to hosts (host: %s)', (isHost) => {
+    renderPanel({
+      isHost,
+      myId: isHost ? 'p1' : 'p2',
+      players: players.map((player, team) => ({ ...player, team })),
+      teams: { mode: 'shared', assignment: 'random', count: 2 },
+    });
+    expect(screen.queryAllByRole('combobox', { name: /^Team for/ })).toHaveLength(isHost ? 2 : 0);
+  });
+
+  it.each(['shared', 'combined'])('shows board totals once per team only for shared boards (%s)', (mode) => {
+    const teammates = players.map((player) => ({ ...player, team: 0, marked: [1, 2], wagered: [1] }));
+    renderPanel({
+      players: teammates,
+      teams: { mode, assignment: 'random', count: 2 },
+      teamStandings: [{ team: 0, name: 'Red Team', emoji: '🔴', members: teammates, bingos: 0 }],
+    });
+    const standings = screen.getByRole('list', { name: 'Team standings' });
+    expect(standings.textContent.includes('2 marked · 0 bingos · 1/1 wagered marked')).toBe(mode === 'shared');
+    expect(screen.getAllByText(/2 marked/)).toHaveLength(mode === 'shared' ? 1 : 2);
+  });
+
+  it.each([true, false])('lets hosts rename any team and players only their own (host: %s)', (isHost) => {
+    const onRenameTeam = vi.fn();
+    const teammates = players.map((player, team) => ({ ...player, team }));
+    renderPanel({
+      isHost,
+      players: teammates,
+      teams: { mode: 'shared', assignment: 'random', count: 2 },
+      teamStandings: [
+        { team: 0, name: 'Red Team', emoji: '🔴', members: [teammates[0]], bingos: 0 },
+        { team: 1, name: 'Critics', emoji: '🔵', members: [teammates[1]], bingos: 0 },
+      ],
+      onRenameTeam,
+    });
+    expect(screen.queryByRole('button', { name: 'Rename Critics' }) !== null).toBe(isHost);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Red Team' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New name for Red Team' }), {
+      target: { value: 'Popcorn Pals' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onRenameTeam).toHaveBeenCalledWith(0, 'Popcorn Pals');
+  });
+
   it('lets the host request removing another player', () => {
     const onKick = vi.fn();
     renderPanel({ onKick });

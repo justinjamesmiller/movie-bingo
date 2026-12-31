@@ -78,6 +78,9 @@ export function createClient() {
       };
       return channel;
     },
+    getChannels() {
+      return [...channels.values()];
+    },
     removeChannel(channel) {
       channel.state = 'closed';
       channels.delete(channel.id);

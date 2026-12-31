@@ -106,6 +106,24 @@ describe('PlayersPanel', () => {
     expect(screen.queryByText('READY')).toBeNull();
   });
 
+  it('offers Start Game below readiness to hosts only, without a ready check for a lone host', () => {
+    const onStartGame = vi.fn();
+    const view = renderPanel({ isHost: true, onStartGame });
+    const ready = screen.getByRole('button', { name: 'Not ready' });
+    const start = screen.getByRole('button', { name: 'Start Game' });
+    expect(ready.compareDocumentPosition(start)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(start);
+    expect(onStartGame).toHaveBeenCalledTimes(1);
+
+    view.rerender(<PlayersPanel players={[players[0]]} myId="p1" isHost bingoCounts={{}} />);
+    expect(screen.queryByRole('button', { name: 'Not ready' })).toBeNull();
+    expect(screen.queryByText(/players ready/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start Game' })).toBeInTheDocument();
+
+    view.rerender(<PlayersPanel players={players} myId="p2" bingoCounts={{}} />);
+    expect(screen.queryByRole('button', { name: 'Start Game' })).toBeNull();
+  });
+
   it('shows wager guidance by default before play', () => {
     renderPanel();
 

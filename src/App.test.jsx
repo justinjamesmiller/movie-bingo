@@ -424,6 +424,29 @@ describe('App', () => {
     expect(latestClient.setReady).toHaveBeenLastCalledWith(false);
   });
 
+  it('starts the game only after the host confirms', async () => {
+    await hostTutorialView();
+    const startGame = vi.spyOn(latestClient, 'startGame');
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }));
+    expect(screen.getByText(/Have all expected players joined/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Not yet' }));
+    expect(screen.queryByRole('button', { name: 'Yes, start the game' })).toBeNull();
+    expect(startGame).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, start the game' }));
+    expect(startGame).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the start confirmation if the game starts while it is open', async () => {
+    await hostTutorialView();
+    fireEvent.click(screen.getByRole('button', { name: 'Start Game' }));
+    act(() => latestClient.onState({ ...clientState, started: true }, 'p1'));
+    expect(screen.queryByRole('button', { name: 'Yes, start the game' })).toBeNull();
+    act(() => latestClient.onState({ ...clientState, started: false }, 'p1'));
+    expect(screen.queryByRole('button', { name: 'Yes, start the game' })).toBeNull();
+  });
+
   it('surfaces readiness failures without showing false readiness', async () => {
     await hostTutorialView();
     latestClient.setReady.mockRejectedValue(new Error('Readiness could not be saved.'));

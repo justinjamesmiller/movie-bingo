@@ -176,8 +176,8 @@ export default function HostAccountPanel({ account, onResume, onDeleted, busy })
             {sent && (
               <p role="status">
                 If this address can sign in, an email has been sent. Check your inbox and spam folder. Click the link or
-                enter its six-digit code below. In an installed Home Screen app, return here and enter the code to sign
-                in inside the app. Another browser or device may require verification again before hosting.
+                enter its code below. In an installed Home Screen app, return here and enter the code to sign in inside
+                the app. Another browser or device may require verification again before hosting.
               </p>
             )}
           </form>
@@ -194,8 +194,8 @@ export default function HostAccountPanel({ account, onResume, onDeleted, busy })
               inputMode="numeric"
               autoComplete="one-time-code"
               maxLength={12}
-              pattern="[0-9]{6}"
-              title="Enter the six-digit code from your email."
+              pattern="[0-9]{6,10}"
+              title="Enter the code from your email."
               required
               disabled={busy || sending}
               value={code}
@@ -203,7 +203,7 @@ export default function HostAccountPanel({ account, onResume, onDeleted, busy })
             />
             <button
               className="btn primary"
-              disabled={busy || sending || !email.trim() || !/^\d{6}$/.test(code)}
+              disabled={busy || sending || !email.trim() || !/^\d{6,10}$/.test(code)}
               type="submit"
             >
               Sign in with code

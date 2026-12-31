@@ -2,6 +2,20 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ResetModal from './ResetModal.jsx';
 
+vi.mock('./MovieLookup.jsx', () => ({
+  default: ({ onFound, onMovieSelected }) => (
+    <button
+      type="button"
+      onClick={() => {
+        onFound(['comedy', 'romance'], []);
+        onMovieSelected({ title: 'Test Movie' });
+      }}
+    >
+      Use looked-up title
+    </button>
+  ),
+}));
+
 describe('ResetModal', () => {
   it('preserves custom pool sizes and lets the host choose a difficulty for the next watch', () => {
     const onConfirm = vi.fn();
@@ -105,6 +119,20 @@ describe('ResetModal', () => {
       null,
       { winPatterns: ['lines'], teams: null },
     );
+  });
+
+  it('applies the genres from a looked-up title to the next watch', () => {
+    const onConfirm = vi.fn();
+    render(<ResetModal currentGenres={['horror']} onConfirm={onConfirm} onCancel={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use looked-up title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Game' }));
+
+    const [genres, , , generalPercents, , , genrePercents, , movie] = onConfirm.mock.calls[0];
+    expect(genres).toEqual(['comedy', 'romance']);
+    expect(generalPercents).toHaveProperty('romance');
+    expect(genrePercents).toEqual({ comedy: 50, romance: 50 });
+    expect(movie).toEqual({ title: 'Test Movie' });
   });
 
   it('cancels from the button or backdrop', () => {

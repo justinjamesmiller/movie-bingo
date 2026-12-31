@@ -228,8 +228,15 @@ describe('ClaimModal', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '👎 Disagree' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(onDisagree).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '👎 Disagree' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip reason' }));
+    expect(onDisagree).toHaveBeenLastCalledWith();
+
     fireEvent.click(screen.getByRole('button', { name: 'Not clear enough' }));
-    expect(onDisagree).toHaveBeenCalledWith('Not clear enough');
+    expect(onDisagree).toHaveBeenLastCalledWith('Not clear enough');
   });
 
   it('offers swap-specific reasons when declining a trope swap', () => {

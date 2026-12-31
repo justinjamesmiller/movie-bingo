@@ -64,7 +64,7 @@ function tutorialSteps(isHost, started) {
                   id: 'start',
                   target: 'start',
                   title: 'Start when everyone is ready',
-                  body: 'Tap Start Game when your group is ready. Wagers lock then.',
+                  body: 'Tap Start Game in Players when your group is ready. Wagers lock then.',
                 },
               ]
             : [

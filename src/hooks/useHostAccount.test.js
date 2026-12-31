@@ -105,12 +105,13 @@ describe('host account authentication', () => {
     const { result } = renderHook(useHostAccount);
     await waitFor(() => expect(result.current.loading).toBe(false));
     await expect(result.current.verifyCode('', '123456')).rejects.toThrow('Enter your email address');
-    for (const code of ['', '12345', 'abcdef', '1234567']) {
-      await expect(result.current.verifyCode(user.email, code)).rejects.toThrow('six-digit code');
+    for (const code of ['', '12345', 'abcdef', '12345678901']) {
+      await expect(result.current.verifyCode(user.email, code)).rejects.toThrow('code from your email');
     }
     expect(client.auth.verifyOtp).not.toHaveBeenCalled();
     client.auth.verifyOtp.mockResolvedValue({ data: { session: null }, error: new Error('Code has expired') });
-    await expect(result.current.verifyCode(user.email, '123456')).rejects.toThrow('Code has expired');
+    await expect(result.current.verifyCode(user.email, '12345678')).rejects.toThrow('Code has expired');
+    expect(client.auth.verifyOtp).toHaveBeenCalledWith({ email: user.email, token: '12345678', type: 'email' });
     expect(result.current.user).toBeNull();
   });
 

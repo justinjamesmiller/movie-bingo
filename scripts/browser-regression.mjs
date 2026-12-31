@@ -290,6 +290,10 @@ async function waitForGame(page) {
   if (await error.isVisible()) throw new Error('Game startup failed: ' + (await error.locator('..').innerText()));
   await page.getByRole('button', { name: 'Menu', exact: true }).waitFor();
 }
+async function startGame(page) {
+  await page.getByRole('button', { name: 'Start Game', exact: true }).click();
+  await page.getByRole('button', { name: 'Yes, start the game', exact: true }).click();
+}
 async function signInHost(page, email) {
   await page.getByLabel('Host account email').fill(email);
   await page.getByRole('button', { name: 'Email me a sign-in link or code' }).click();
@@ -433,7 +437,7 @@ try {
     await firstPlayer.getByPlaceholder('e.g. Ashley').fill('Solo regression');
     await firstPlayer.getByLabel('Game difficulty').selectOption('25');
     await firstPlayer.getByRole('button', { name: 'Host Game', exact: true }).click();
-    await firstPlayer.getByRole('button', { name: 'Start Game', exact: true }).click();
+    await startGame(firstPlayer);
     await firstPlayer.locator('.reaction-bar').waitFor();
     const text = await firstPlayer.locator('.bingo-cell').first().innerText();
     await firstPlayer.locator('.bingo-cell').first().click();
@@ -491,7 +495,7 @@ try {
     await closeModal(firstPlayer);
     report.checks.push({ name: 'lobby board swap resets readiness and appears in activity feed', outcome: 'PASS' });
 
-    await firstPlayer.getByRole('button', { name: 'Start Game', exact: true }).click();
+    await startGame(firstPlayer);
     await secondPlayer.locator('.reaction-bar').waitFor();
     const beforeUnmarked = await state(firstPlayer);
     await menu(secondPlayer, '📝 Submit Custom Trope', 'My Tools');
@@ -789,7 +793,7 @@ try {
     for (const page of pages) await page.getByText('1 / 10 players ready', { exact: true }).waitFor();
   });
   await check('host starts play and all ten pages update', async () => {
-    await host.getByRole('button', { name: /Start Game/ }).click();
+    await startGame(host);
     for (const page of pages) {
       await page.locator('.reaction-bar').waitFor({ state: 'visible' });
     }

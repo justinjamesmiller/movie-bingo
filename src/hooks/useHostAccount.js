@@ -86,7 +86,8 @@ export function useHostAccount(verifyHost) {
       const address = email.trim();
       const token = code.trim();
       if (!address) throw new Error('Enter your email address.');
-      if (!/^\d{6}$/.test(token)) throw new Error('Enter the six-digit code from your email.');
+      // Supabase's configured email code length can be 6 to 10 digits.
+      if (!/^\d{6,10}$/.test(token)) throw new Error('Enter the code from your email.');
       const { data, error } = await client.auth.verifyOtp({ email: address, token, type: 'email' });
       if (error) throw error;
       if (!isVerifiedHostAccount(data?.session?.user)) {

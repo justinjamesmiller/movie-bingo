@@ -62,6 +62,7 @@ export default function PlayersPanel({
   latestAwards = {},
   onAwardClick,
   onSetReady,
+  onStartGame,
   readyPending = false,
   connected = true,
   teams,
@@ -72,6 +73,7 @@ export default function PlayersPanel({
 }) {
   const orderedPlayers = teams ? [...players].sort((left, right) => (left.team ?? 0) - (right.team ?? 0)) : players;
   const sharedBoards = teams?.mode === 'shared';
+  const soloHost = isHost && players.length === 1;
   const boardStats = (player, bingos) =>
     [
       `${player.marked.length} marked`,
@@ -110,24 +112,42 @@ export default function PlayersPanel({
       )}
       {!started && (
         <div className="ready-check">
-          <p className="hint" role="status" aria-live="polite">
-            {players.filter((player) => player.connected && player.ready).length} / {players.length} players ready
-          </p>
-          <button
-            type="button"
-            className="btn primary"
-            aria-pressed={players.find((player) => player.id === myId)?.ready === true}
-            disabled={readyPending || !connected}
-            onClick={() => onSetReady?.(!players.find((player) => player.id === myId)?.ready)}
-          >
-            {readyPending
-              ? 'Saving readiness…'
-              : players.find((player) => player.id === myId)?.ready
-                ? 'Not ready'
-                : "I'm ready"}
-          </button>
+          {!soloHost && (
+            <p className="hint" role="status" aria-live="polite">
+              {players.filter((player) => player.connected && player.ready).length} / {players.length} players ready
+            </p>
+          )}
+          <div className="ready-check-actions">
+            {!soloHost && (
+              <button
+                type="button"
+                className="btn primary"
+                aria-pressed={players.find((player) => player.id === myId)?.ready === true}
+                disabled={readyPending || !connected}
+                onClick={() => onSetReady?.(!players.find((player) => player.id === myId)?.ready)}
+              >
+                {readyPending
+                  ? 'Saving readiness…'
+                  : players.find((player) => player.id === myId)?.ready
+                    ? 'Not ready'
+                    : "I'm ready"}
+              </button>
+            )}
+            {isHost && (
+              <button
+                type="button"
+                className="btn primary"
+                data-tutorial="start"
+                disabled={!connected}
+                onClick={onStartGame}
+              >
+                Start Game
+              </button>
+            )}
+          </div>
           <p className="hint">
-            Review your board and optional wagers. The host can start without waiting for everyone.
+            Review your board and optional wagers.
+            {!soloHost && ' The host can start without waiting for everyone.'}
           </p>
         </div>
       )}

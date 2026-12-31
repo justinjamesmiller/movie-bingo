@@ -24,7 +24,7 @@ describe('HostAccountPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link or code' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Check your inbox');
     expect(screen.getByRole('status')).toHaveTextContent(
-      /Click the link or enter its six-digit code.*installed Home Screen app.*enter the code to sign in inside the app/,
+      /Click the link or enter its code.*installed Home Screen app.*enter the code to sign in inside the app/,
     );
     expect(auth.requestLink).toHaveBeenCalledWith('host@example.com');
     auth.requestLink.mockRejectedValue(new Error('Email delivery failed'));

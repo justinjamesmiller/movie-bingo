@@ -11,7 +11,7 @@ and an Edge Function that authenticates and authorizes every state/action relay.
 
 - Hosting is **account-optional**. Guests can create games without email, with or without an optional recovery
   password. Alternatively, use **Host Account → Email me a sign-in link or code** to sign up/sign in. Click the email
-  link or enter its six-digit **Email sign-in code** in the page; both are one-time alternatives. Verified account hosts
+  link or enter its **Email sign-in code** in the page; both are one-time alternatives. Verified account hosts
   need no separate game password and can list and resume their unexpired games on another signed-in device.
 - The first player **hosts** a game, picks one or more genres, and gets a 4-character code. They can also select a
   movie/TV show or enter a title manually. Optional setup controls include sub-genres, a free center space, custom
@@ -96,6 +96,8 @@ and an Edge Function that authenticates and authorizes every state/action relay.
   change your mind. Everyone sees individual status and the ready count; disconnected players do not count as
   ready. Wager changes, pre-game board changes, and resets clear readiness; selecting a different movie before play
   clears everyone's readiness. Readiness is separate from having five wagers and never blocks the host from starting.
+  The host's **Start Game** button sits below the ready button and asks for confirmation, showing who has joined,
+  who is not ready, and who is disconnected. A host playing alone has no ready button.
 - **Game catch-up:** reconnecting after new activity shows **While you were away**. A completed vote you did not vote
   on also triggers a catch-up notice while connected, including votes declined or resolved early by a majority.
   The notice shows the first three updates (board changes, vote outcomes, then recent activity after reconnecting),
@@ -333,9 +335,10 @@ The shared [host sign-in email template](supabase/functions/send-auth-email/host
 confirmation and returning-user magic links/codes in local Supabase. Restart the local Supabase stack after changing its
 configuration or template. For a hosted project, copy the template HTML into both **Authentication → Email Templates →
 Confirm sign up** and **Magic link or OTP**, and set each subject to `Your Movie Bingo sign-in link`. Preserve
-both `{{ .ConfirmationURL }}` and `{{ .Token }}` exactly; Supabase replaces them with the single-use link and six-digit
-code. Both templates must include both placeholders so first-time and returning hosts can use either option.
-Repository changes do not automatically update hosted email templates.
+both `{{ .ConfirmationURL }}` and `{{ .Token }}` exactly; Supabase replaces them with the single-use link and
+code (6 to 10 digits, per the project's **Email OTP Length** setting). Both templates must include both placeholders so
+first-time and returning hosts can use either option. Repository changes do not automatically update hosted email
+templates.
 If you enable the [sign-in email hook](docs/security-operations.md#sign-in-email-hook), the `send-auth-email` function
 sends this template instead, the dashboard templates are no longer used, and redeploying the function publishes edits.
 Send test emails for a new account and an

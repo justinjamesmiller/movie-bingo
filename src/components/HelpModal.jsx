@@ -45,12 +45,12 @@ export default function HelpModal({ onClose }) {
           </p>
           <p className="hint">
             Optionally use Host Account → Email me a sign-in link or code to sign up or sign in. Click the link or enter
-            the six-digit Email sign-in code and choose Sign in with code. In an installed Home Screen app on iPhone or
-            Android, return to the app and enter the code there; an email link may open a separate browser instead. Use
-            the same email address, even after reopening the app. The link and code are one-time alternatives; use the
-            latest email, and request another if it expires. Failed code checks keep your code for retry. Verified
-            account hosts create games without a separate recovery password. Your games lists that account's unexpired
-            hosted watches; choose Resume to restore the original host seat, board, and progress on a signed-in device.
+            the Email sign-in code and choose Sign in with code. In an installed Home Screen app on iPhone or Android,
+            return to the app and enter the code there; an email link may open a separate browser instead. Use the same
+            email address, even after reopening the app. The link and code are one-time alternatives; use the latest
+            email, and request another if it expires. Failed code checks keep your code for retry. Verified account
+            hosts create games without a separate recovery password. Your games lists that account's unexpired hosted
+            watches; choose Resume to restore the original host seat, board, and progress on a signed-in device.
             Existing guest games keep their password/session recovery method and are not automatically added to the
             account. If email delivery is unavailable, you can still host as a guest with or without an optional
             password.
@@ -98,7 +98,8 @@ export default function HelpModal({ onClose }) {
             Review your board and optional wagers, then choose I'm ready in Players. Everyone sees each player's status
             and the ready count. Choose Not ready to change your mind. Wager or board changes clear your readiness;
             changing the movie before play and resetting the game clear everyone's readiness. Disconnected players do
-            not count as ready. The host can still start without waiting for everyone.
+            not count as ready. The host can still start without waiting for everyone. The host's Start Game button sits
+            below the ready button and asks for confirmation first. A host playing alone has no ready button.
           </p>
           <h4>Game difficulty</h4>
           <p className="hint">
@@ -401,7 +402,7 @@ export default function HelpModal({ onClose }) {
               tropes marked, and releases wagers.
             </li>
             <li>
-              <strong>Start Game</strong> — locks in wagers and begins play.
+              <strong>Start Game</strong> — in Players. After you confirm, wagers lock and play begins.
             </li>
             <li>
               <strong>End Game</strong> — ends play and shows the recap to everyone.

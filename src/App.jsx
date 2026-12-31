@@ -40,6 +40,7 @@ const ActivityFeedModal = lazyTool(() => import('./components/ActivityFeedModal.
 const GameOverModal = lazyTool(() => import('./components/GameOverModal.jsx'));
 const CallInfoModal = lazyTool(() => import('./components/CallInfoModal.jsx'));
 import ConfirmModal from './components/ConfirmModal.jsx';
+import StartGameModal from './components/StartGameModal.jsx';
 import TropeInfoModal from './components/TropeInfoModal.jsx';
 const ProposeReplaceModal = lazyTool(() => import('./components/ProposeReplaceModal.jsx'));
 const ManageWagersModal = lazyTool(() => import('./components/ManageWagersModal.jsx'));
@@ -215,6 +216,7 @@ function App() {
   const [sessionLifetimeModalOpen, setSessionLifetimeModalOpen] = useState(false);
   const [hostRecoveryPasswordOpen, setHostRecoveryPasswordOpen] = useState(false);
   const [movieIdentityModalOpen, setMovieIdentityModalOpen] = useState(false);
+  const [startGameConfirmOpen, setStartGameConfirmOpen] = useState(false);
   const [endGameConfirmOpen, setEndGameConfirmOpen] = useState(false);
   const [deleteGameConfirmOpen, setDeleteGameConfirmOpen] = useState(false);
   const [inviteQrOpen, setInviteQrOpen] = useState(false);
@@ -368,6 +370,11 @@ function App() {
       window.removeEventListener('online', handleOnline);
     };
   }, []);
+
+  // Don't let a leftover confirmation reappear after a start, reset or game change.
+  useEffect(() => {
+    setStartGameConfirmOpen(false);
+  }, [gameState?.code, gameState?.started]);
 
   useEffect(() => {
     let current = true;
@@ -1723,11 +1730,6 @@ function App() {
               {!gameState.started && (
                 <div className="game-status">Waiting for players — the host can start when everyone is ready.</div>
               )}
-              {!gameState.started && isHost && (
-                <button className="btn primary" data-tutorial="start" onClick={() => clientRef.current.startGame()}>
-                  Start Game
-                </button>
-              )}
               <GameMenu
                 open={menuOpen}
                 onToggle={() => setMenuOpen((v) => !v)}
@@ -1798,6 +1800,7 @@ function App() {
                 started={gameState.started}
                 bingoCounts={bingoCounts}
                 onSetReady={handleSetReady}
+                onStartGame={() => setStartGameConfirmOpen(true)}
                 readyPending={readyPending}
                 connected={connectionStatus === 'connected' && !browserOffline}
                 onKick={handleKickPlayer}
@@ -2249,6 +2252,20 @@ function App() {
           onAssign={handleAssignHostAndLeave}
           onLeaveWithoutAssign={handleLeaveWithoutHostAssignment}
           onCancel={() => setHostTransferOpen(false)}
+        />
+      )}
+
+      {startGameConfirmOpen && isHost && !gameState.started && (
+        <StartGameModal
+          players={players}
+          myId={myId}
+          wagerCount={me.wagered.length}
+          maxWagers={MAX_WAGERS}
+          onConfirm={() => {
+            setStartGameConfirmOpen(false);
+            clientRef.current.startGame();
+          }}
+          onCancel={() => setStartGameConfirmOpen(false)}
         />
       )}
 

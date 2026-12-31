@@ -267,7 +267,7 @@ Guest hosting remains available with or without a recovery password when email d
 Email provider and confirmed sign-up for optional host accounts; configure reliable SMTP and exact production/local
 redirect URLs before launch. Apply the host-account migration before deploying the relay and frontend.
 
-The sign-in email includes both a magic link and a six-digit code. Update both hosted **Confirm sign up** and
+The sign-in email includes both a magic link and a code. Update both hosted **Confirm sign up** and
 **Magic link or OTP** templates from `supabase/functions/send-auth-email/host-sign-in.html`, preserving `{{ .ConfirmationURL }}` and
 `{{ .Token }}`. Local template edits do not change the hosted templates. Test first-time and returning hosts separately,
 using fresh emails for link and code checks: either option consumes the same one-time verification.
